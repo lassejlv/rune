@@ -16,7 +16,13 @@
 use std::rc::Rc;
 
 use super::*;
-use crate::el::grid::{DrawnRow, Grid, GridRow, LaidRow};
+use crate::el::grid::{DrawnRow, Grid, GridLine, GridRow, LaidRow};
+
+#[cfg(test)]
+thread_local! {
+    /// Shape every grid row, as before rows could be laid out by table, to compare the two.
+    pub(in crate::runtime) static SHAPE_GRID_ROWS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
 
 impl state::PaintState {
     /// Paints node `node`'s grid inside its snapped box `r` (exact `r_exact`, device px edges).
@@ -140,12 +146,18 @@ impl state::PaintState {
             // The line: a `rich` text clipped horizontally when it overflows its row, matching
             // `truncate_fade_width(0.0)` and leaving vertical bounds to the outer clip so tight
             // cell heights at fractional DPI never shave ascenders or descenders.
-            let line = &laid.line;
-            let line_flow = crate::el::Flow::of_layout(line);
-            let origin = [text_x(&row.line, row_r[0], row_r[2], text_width(line.full_width()), line_flow), row_r[1]];
-            let overflows = line.full_width() > cols * cw * s + 0.5 && line.full_width() > (row_r[2] - row_r[0]).max(exact_w) + 0.5;
+            let full_width = laid.line.full_width();
+            let line_flow = match &laid.line {
+                GridLine::Shaped(line) => crate::el::Flow::of_layout(line),
+                GridLine::Ascii(_) => crate::el::Flow::Ltr,
+            };
+            let origin = [text_x(&row.line, row_r[0], row_r[2], text_width(full_width), line_flow), row_r[1]];
+            let overflows = full_width > cols * cw * s + 0.5 && full_width > (row_r[2] - row_r[0]).max(exact_w) + 0.5;
             let text_clip = overflows.then(|| [clip[0].max(row_r[0]), clip[1], clip[2].min(row_r[2]), clip[3]]);
-            self.paint_grid_text(s, text, images, instances, &row.line, line, origin, clip, text_clip, fade, o, glyph_count, &mut pages, &mut bounds);
+            match &laid.line {
+                GridLine::Shaped(line) => self.paint_grid_text(s, text, images, instances, &row.line, line, origin, clip, text_clip, fade, o, glyph_count, &mut pages, &mut bounds),
+                GridLine::Ascii(line) => self.paint_grid_ascii(text, images, instances, &row.line, line, origin, clip, text_clip, fade, o, glyph_count, &mut pages, &mut bounds),
+            }
 
             // Pinned cells: a `text` each, at its column's left edge and the row's top.
             for (cell, layout) in row.cells.iter().zip(laid.cells.iter()) {
@@ -221,7 +233,21 @@ impl state::PaintState {
             spec.clear_shape();
             text.layout_grid_spec(&spec.as_text_input(s, false), s, wrap, line_alignment(&spec))
         };
-        let line = shape(text, &row.line, row.line.wrap.then_some(width_pt * s));
+        // A row of printable ASCII in a fixed-pitch face is laid out by table, without shaping.
+        let by_table = !row.line.wrap && row.line.shape().is_none();
+        #[cfg(test)]
+        let by_table = by_table && !SHAPE_GRID_ROWS.get();
+        let ascii = by_table
+            .then(|| {
+                let dir = crate::el::step_text_dir(row.line.dir(), crate::el::TextDirEvent::Flatten(Some(flow)));
+                let input = crate::text::TextInput { dir, ..row.line.as_text_input(s, false) };
+                text.layout_grid_ascii(&input, s, line_alignment(&row.line))
+            })
+            .flatten();
+        let line = match ascii {
+            Some(row) => GridLine::Ascii(Rc::new(row)),
+            None => GridLine::Shaped(shape(text, &row.line, row.line.wrap.then_some(width_pt * s))),
+        };
         let line_epoch = text.text_epoch();
         let cells: Vec<_> = row.cells.iter().map(|c| shape(text, &c.spec, None)).collect();
         let cached = text.text_epoch() == line_epoch;
@@ -290,6 +316,64 @@ impl state::PaintState {
                 bounds.include_rel(base + 1.0);
             }
         }
+        self.push_grid_glyphs(text, images, instances, spec, color_spans, origin, clip, text_clip, fade, o, glyph_count, pages, bounds);
+    }
+
+    /// [`Self::paint_grid_text`] for a line laid out by table ([`GridLine::Ascii`]): no
+    /// decorations (its spans have none), and its one line's glyphs.
+    #[allow(clippy::too_many_arguments)]
+    fn paint_grid_ascii(
+        &mut self,
+        text: &mut TextSystem,
+        images: &mut crate::pixels::ImageAtlas,
+        instances: &mut Vec<Instance>,
+        spec: &crate::el::TextSpec,
+        line: &crate::text::AsciiRow,
+        origin: [f32; 2],
+        clip: [f32; 4],
+        text_clip: Option<[f32; 4]>,
+        fade: [f32; 4],
+        o: f32,
+        glyph_count: &mut usize,
+        pages: &mut Option<Vec<(u16, u32)>>,
+        bounds: &mut RowYBounds,
+    ) {
+        self.glyph_scratch.clear();
+        let color_spans = spec.spans.as_color_spans();
+        if let Some(cspans) = color_spans {
+            text.set_glyph_color_inks(spec.color, cspans);
+        } else {
+            text.set_glyph_inks(spec.color, &spec.spans);
+        }
+        text.set_glide([0.0; 2]);
+        text.glyphs_for_grid_ascii(line, origin, &mut self.glyph_scratch);
+        if !self.glyph_scratch.is_empty() {
+            bounds.include_rel(line.baseline() - 1.0);
+            bounds.include_rel(line.baseline() + 1.0);
+        }
+        self.push_grid_glyphs(text, images, instances, spec, color_spans, origin, clip, text_clip, fade, o, glyph_count, pages, bounds);
+    }
+
+    /// The glyph quads in `glyph_scratch` as instances, in their spans' colours, with the atlas
+    /// pages they sample added to `pages` (emptied for a glyph a copy can't draw again).
+    #[allow(clippy::too_many_arguments)]
+    fn push_grid_glyphs(
+        &mut self,
+        text: &mut TextSystem,
+        images: &mut crate::pixels::ImageAtlas,
+        instances: &mut Vec<Instance>,
+        spec: &crate::el::TextSpec,
+        color_spans: Option<&[crate::text::ColorSpan]>,
+        origin: [f32; 2],
+        clip: [f32; 4],
+        text_clip: Option<[f32; 4]>,
+        fade: [f32; 4],
+        o: f32,
+        glyph_count: &mut usize,
+        pages: &mut Option<Vec<(u16, u32)>>,
+        bounds: &mut RowYBounds,
+    ) {
+        let srgb = self.srgb_blend;
         let base = premul(spec.color, o, srgb);
         let glyph_clip = text_clip.unwrap_or(clip);
         for q in &self.glyph_scratch {
@@ -463,7 +547,7 @@ fn replay_drawn_row(
 
 /// A row's laid-out line and cells, for one paint.
 struct LaidRowRef {
-    line: Rc<parley::Layout<crate::text::Ink>>,
+    line: GridLine,
     cells: Vec<Rc<parley::Layout<crate::text::Ink>>>,
     cached: bool,
 }

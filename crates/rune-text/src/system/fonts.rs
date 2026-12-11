@@ -231,6 +231,7 @@ impl TextSystem {
             line_scan: None,
             ascii: FxHashMap::default(),
             tabular: Default::default(),
+            grid_ascii: Default::default(),
             runs: Default::default(),
             generation: 0,
             shaped_epoch: 0,

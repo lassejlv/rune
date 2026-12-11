@@ -6,6 +6,7 @@ pub(crate) mod case;
 pub(crate) mod columns;
 pub(crate) mod cursor;
 pub(crate) mod decorations;
+pub(crate) mod grid_ascii;
 pub(crate) mod hash;
 pub(crate) mod id;
 pub(crate) mod indent;

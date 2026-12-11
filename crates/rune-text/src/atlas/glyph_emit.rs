@@ -208,6 +208,22 @@ impl TextSystem {
         }
     }
 
+    /// Glyph quads for a grid row laid out from fixed-pitch templates ([`AsciiRow`]), with its
+    /// line's top-left at `origin` (device px): the quads [`Self::glyphs_in_band`] gives for the
+    /// row's shaped layout, without walking one.
+    #[doc(hidden)]
+    pub fn glyphs_for_grid_ascii(&mut self, row: &AsciiRow, origin: [f32; 2], out: &mut Vec<GlyphQuad>) {
+        let mut cursor = 0usize;
+        for g in &row.glyphs {
+            let f = &row.faces[usize::from(g.face)];
+            let c = usize::from(g.ch);
+            let baseline = (origin[1] + f.face.baseline).round();
+            let ink = if self.ink_spans.is_empty() { 0 } else { self.ink_at(g.byte, &mut cursor) };
+            let at = [origin[0] + g.pen + f.offsets[c][0], baseline + f.offsets[c][1]];
+            self.push_glyph(&f.face, &f.coords, f.ids[c], at, 1.0, ink, 0, out);
+        }
+    }
+
     /// Glyph quads for the grapheme at byte `at` of a shaped run, with the run's top-left at
     /// `origin` (device px). Only that grapheme's glyphs are visited. `_scale` is unused (the
     /// run holds its scale); it stays for source compatibility.
@@ -554,7 +570,7 @@ pub(crate) fn set_ink_spans(out: &mut Vec<(u32, u32, u32)>, spans: &[Span]) {
 
 /// For each glyph that `line.items()`'s `GlyphRun`s yield on `line`, in visual order, the
 /// start byte of the cluster it was shaped in (the first byte of a ligature).
-pub(super) fn line_glyph_bytes<B: parley::Brush>(line: &parley::Line<'_, B>, out: &mut Vec<u32>) {
+pub(crate) fn line_glyph_bytes<B: parley::Brush>(line: &parley::Line<'_, B>, out: &mut Vec<u32>) {
     out.clear();
     for run in line.runs() {
         for cl in run.visual_clusters() {

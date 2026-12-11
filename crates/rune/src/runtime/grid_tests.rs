@@ -90,7 +90,7 @@ fn laid_row_reuses_cached_layout_when_text_epoch_is_unchanged() {
         let laid = retained.laid.borrow();
         let laid = laid.as_ref().expect("row laid out on first paint");
         assert_eq!(laid.epoch, epoch0);
-        (laid.line.clone(), laid.cells[0].clone())
+        (laid.line.shaped().clone(), laid.cells[0].clone())
     };
 
     // Force `DrawnRow` to miss so `paint_grid` enters `laid_row` without advancing `text_epoch()`.
@@ -103,7 +103,7 @@ fn laid_row_reuses_cached_layout_when_text_epoch_is_unchanged() {
     let laid = retained.laid.borrow();
     let laid = laid.as_ref().expect("cached LaidRow kept");
     assert_eq!(laid.epoch, epoch0);
-    assert!(Rc::ptr_eq(&laid.line, &line0), "line layout must be reused at same text_epoch");
+    assert!(Rc::ptr_eq(laid.line.shaped(), &line0), "line layout must be reused at same text_epoch");
     assert!(Rc::ptr_eq(&laid.cells[0], &cell0), "pinned cell layout must be reused at same text_epoch");
 }
 
@@ -119,7 +119,7 @@ fn laid_row_invalidates_and_drops_stale_layout_on_text_epoch_bump() {
         let laid = retained.laid.borrow();
         let laid = laid.as_ref().expect("row laid out on first paint");
         assert_eq!(laid.epoch, epoch0);
-        (Rc::downgrade(&laid.line), Rc::downgrade(&laid.cells[0]))
+        (Rc::downgrade(laid.line.shaped()), Rc::downgrade(&laid.cells[0]))
     };
 
     // Trigger `TextSystem::drop_shaped()` on this runtime (same `text_epoch()` bump path as async
@@ -144,7 +144,7 @@ fn laid_row_invalidates_and_drops_stale_layout_on_text_epoch_bump() {
         let laid = retained.laid.borrow();
         let laid = laid.as_ref().expect("row re-laid after text_epoch bump");
         assert_eq!(laid.epoch, epoch_after);
-        (laid.line.clone(), laid.cells[0].clone())
+        (laid.line.shaped().clone(), laid.cells[0].clone())
     };
 
     // Subsequent `DrawnRow` miss at the new epoch hits the updated `LaidRow` cache again.
@@ -155,7 +155,7 @@ fn laid_row_invalidates_and_drops_stale_layout_on_text_epoch_bump() {
     let laid = retained.laid.borrow();
     let laid = laid.as_ref().expect("refreshed LaidRow kept");
     assert_eq!(laid.epoch, epoch_after);
-    assert!(Rc::ptr_eq(&laid.line, &line1));
+    assert!(Rc::ptr_eq(laid.line.shaped(), &line1));
     assert!(Rc::ptr_eq(&laid.cells[0], &cell1));
 }
 
@@ -175,7 +175,7 @@ fn laid_row_repaints_fresh_glyphs_after_font_change_without_rebuilding_row() {
 
     rt.frame(0.0);
     let epoch0 = rt.text.text_epoch();
-    let weak_line = Rc::downgrade(&retained.laid.borrow().as_ref().expect("initial laid row").line);
+    let weak_line = Rc::downgrade(retained.laid.borrow().as_ref().expect("initial laid row").line.shaped());
 
     let next_sans = if orig_sans == "monospace" { "sans-serif" } else { "monospace" };
     assert!(rt.core_mut().text.set_families(next_sans, &orig_mono));
@@ -530,7 +530,7 @@ fn grid_row_owned_layout_does_not_churn_shared_text_cache_or_layout_ids() {
     for r in &rows {
         let laid = r.laid.borrow();
         let laid = laid.as_ref().expect("GridRow caches its own LaidRow");
-        assert!(rt.text.layout_id(&laid.line).is_none(), "GridRow must not churn LayoutIds");
+        assert!(rt.text.layout_id(laid.line.shaped()).is_none(), "GridRow must not churn LayoutIds");
     }
 }
 
@@ -562,4 +562,36 @@ fn grid_row_byte_order_bypasses_bidi_while_default_matches_rich_ltr() {
     rt_rich_bo.frame(0.0);
     assert_eq!(placed_full(&rt_bo), placed_full(&rt_rich_bo), "byte_order(true) GridRow must match El::text_byte_order(true)");
     assert_ne!(placed_full(&rt_bo), placed_full(&rt_def), "byte_order(true) must suppress U+202E reversal");
+}
+
+/// A screen of fixed-pitch ASCII rows: coloured, bold and italic runs, as a terminal's output.
+fn mono_screen() -> Screen {
+    let style = TextStyle::new(14.0, 400.0).lh(18.0).mono();
+    let red = Color { r: 0.8, g: 0.1, b: 0.1, a: 1.0 };
+    let rows = (0..6)
+        .map(|k| {
+            let text = format!("$ cargo build --release && ./run {k} | tee log.txt");
+            let spans = vec![Span::new(0, 1).color(red), Span::new(2, 7).bold(), Span::new(17, 21).italic(), Span::new(33, 36).color(red)];
+            Rc::new(GridRow::new(text, spans, style).byte_order(true).fill(0, 3 + k as u16, Color { r: 0.1, g: 0.2, b: 0.3, a: 1.0 }))
+        })
+        .collect();
+    Screen { rows }
+}
+
+#[test]
+fn rows_laid_out_by_table_draw_as_shaped_rows_do() {
+    for scale in [1.0, 1.5, 2.0] {
+        let screen = mono_screen();
+        let first = screen.rows[0].clone();
+        let mut table = Runtime::new(screen, view, (240.0, 140.0), Env::new(true, scale));
+        table.frame(0.0);
+        table.frame(1.0 / 60.0);
+        assert!(matches!(first.laid.borrow().as_ref().map(|l| &l.line), Some(crate::el::grid::GridLine::Ascii(_))), "laid out by table");
+        super::paint::grid::SHAPE_GRID_ROWS.set(true);
+        let mut shaped = Runtime::new(mono_screen(), view, (240.0, 140.0), Env::new(true, scale));
+        shaped.frame(0.0);
+        shaped.frame(1.0 / 60.0);
+        super::paint::grid::SHAPE_GRID_ROWS.set(false);
+        assert_eq!(placed(&table), placed(&shaped), "scale {scale}");
+    }
 }

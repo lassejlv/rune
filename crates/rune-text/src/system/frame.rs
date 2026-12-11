@@ -126,6 +126,7 @@ impl TextSystem {
         self.line_scan = None;
         self.ascii = Default::default();
         self.tabular.release();
+        self.grid_ascii.clear();
         self.primary_traks = Default::default();
         self.primary_axes = Default::default();
         self.layout_ids = Default::default();

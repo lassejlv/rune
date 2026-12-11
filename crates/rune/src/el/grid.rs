@@ -85,8 +85,34 @@ pub(crate) struct LaidRow {
     pub(crate) width: u32,
     pub(crate) epoch: u64,
     pub(crate) flow: crate::el::Flow,
-    pub(crate) line: Rc<Layout<Ink>>,
+    pub(crate) line: GridLine,
     pub(crate) cells: Vec<Rc<Layout<Ink>>>,
+}
+
+/// A row's line: shaped, or laid out by table from fixed-pitch ASCII templates when the row is
+/// printable ASCII in such a face (`TextSystem::layout_grid_ascii`), which draws the same.
+#[derive(Clone)]
+pub(crate) enum GridLine {
+    Shaped(Rc<Layout<Ink>>),
+    Ascii(Rc<crate::text::AsciiRow>),
+}
+
+impl GridLine {
+    /// The shaped layout of a line that isn't laid out by table.
+    #[cfg(test)]
+    pub(crate) fn shaped(&self) -> &Rc<Layout<Ink>> {
+        match self {
+            GridLine::Shaped(l) => l,
+            GridLine::Ascii(_) => panic!("a line laid out by table has no shaped layout"),
+        }
+    }
+
+    pub(crate) fn full_width(&self) -> f32 {
+        match self {
+            GridLine::Shaped(l) => l.full_width(),
+            GridLine::Ascii(a) => a.full_width(),
+        }
+    }
 }
 
 impl GridRow {

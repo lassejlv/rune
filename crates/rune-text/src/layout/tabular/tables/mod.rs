@@ -111,7 +111,7 @@ pub(super) fn verify_run_tables(
 
 /// Active OpenType feature tags for plain Latin/Common LTR shaping in `style`, matching
 /// HarfRust's defaults plus `shape.rs`'s overrides.
-fn active_feature_tags(style: TextStyle) -> Vec<Tag> {
+pub(in crate::layout) fn active_feature_tags(style: TextStyle) -> Vec<Tag> {
     let mut tags: Vec<Tag> = [
         b"abvm", b"blwm", b"calt", b"ccmp", b"clig", b"curs", b"dist", b"kern", b"liga", b"locl",
         b"ltra", b"ltrm", b"mark", b"mkmk", b"rand", b"rclt", b"rlig", b"rvrn",
@@ -140,7 +140,7 @@ fn active_feature_tags(style: TextStyle) -> Vec<Tag> {
 
 /// Collects sorted, deduplicated lookup indices referenced by any feature record matching
 /// `active_tags`, including alternate feature tables in `FeatureVariations`.
-fn collect_active_lookups(
+pub(in crate::layout) fn collect_active_lookups(
     feature_list: &FeatureList<'_>,
     feature_variations: Option<Result<FeatureVariations<'_>, skrifa::raw::ReadError>>,
     active_tags: &[Tag],

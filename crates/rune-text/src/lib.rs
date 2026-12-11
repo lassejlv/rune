@@ -192,6 +192,8 @@ pub use layout::decorations::DecoPattern;
 pub use layout::decorations::PaintedDeco;
 pub use layout::decorations::SPAN_RADIUS;
 #[doc(hidden)]
+pub use layout::grid_ascii::AsciiRow;
+#[doc(hidden)]
 pub use layout::hash::byte_ordered;
 #[doc(hidden)]
 pub use layout::hash::directed;
@@ -465,6 +467,8 @@ pub struct TextSystem {
     ascii: FxHashMap<u64, Option<Rc<paragraphs::AsciiLine>>>,
     /// Shaper-verified tabular-digit templates for single-line live text (`layout::tabular`).
     tabular: layout::tabular::TabularCache,
+    /// Shaper-verified fixed-pitch ASCII templates for terminal grid rows (`layout::grid_ascii`).
+    grid_ascii: layout::grid_ascii::GridAsciiCache,
     runs: Cache<Rc<RunLayout>>,
     generation: u32,
     /// Incremented whenever [`Self::drop_shaped`] clears shaped caches so stale
