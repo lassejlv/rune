@@ -56,6 +56,30 @@ fn a_fixed_pitch_row_draws_the_quads_shaping_draws() {
     }
 }
 
+/// A terminal snaps its cells to whole device pixels and tracks the row's line by the
+/// difference: the table lays such a row out at the tracked pitch, as shaping does.
+#[test]
+fn a_tracked_row_draws_the_quads_shaping_draws() {
+    let mut ts = text();
+    let line = "drwxr-xr-x  5 lasse staff  160 Dec 10 20:17 crates";
+    for (scale, tracking) in [(1.0, 0.4), (2.0, 0.07), (2.0, -0.12)] {
+        let style = TextStyle { tracking, ..mono() };
+        let input = row(line, &[], style);
+        let fast = ts.layout_grid_ascii(&input, scale, Alignment::Start).expect("tracking keeps the table");
+        let shaped = ts.layout_grid_spec(&input, scale, None, Alignment::Start);
+        assert_eq!(fast.full_width().to_bits(), shaped.full_width().to_bits(), "tracking {tracking}");
+        let untracked = ts.layout_grid_ascii(&row(line, &[], mono()), scale, Alignment::Start).unwrap();
+        let per = (fast.full_width() - untracked.full_width()) / scale / line.len() as f32;
+        assert!((per - tracking).abs() < 1e-3, "{per} a cell for tracking {tracking}");
+        let origin = [12.0 * scale, 30.0 * scale];
+        ts.set_glyph_inks(Color::WHITE, &[]);
+        let (mut a, mut b) = (Vec::new(), Vec::new());
+        ts.glyphs_for_grid_ascii(&fast, origin, &mut a);
+        ts.glyphs_in_band(&shaped, origin, 1.0, false, f32::MIN..f32::MAX, &mut b);
+        assert_eq!(quad_bits(&a), quad_bits(&b), "scale {scale}, tracking {tracking}");
+    }
+}
+
 #[test]
 fn rows_a_table_cannot_lay_out_are_shaped() {
     let mut ts = text();

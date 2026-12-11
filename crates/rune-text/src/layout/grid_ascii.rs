@@ -262,7 +262,6 @@ fn eligible_input(spec: &TextInput<'_>) -> bool {
         && !spec.redacted
         && !spec.by_line
         && !spec.by_paragraph
-        && spec.style.tracking == 0.0
 }
 
 /// A span that only colours its text or picks its weight and italic.
