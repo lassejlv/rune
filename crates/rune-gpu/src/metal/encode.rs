@@ -339,7 +339,12 @@ impl Zeros {
 
 /// Walks every `(mip, slice, y)` strip of `texture` that fits in `ZEROS` bytes.
 fn for_each_zero_strip(texture: &TextureRaw, mut f: impl FnMut(&ProtocolObject<dyn MTLTexture>, usize, usize, usize, usize, usize, usize, usize, usize, bool)) {
-    let (Some(raw), Some(block)) = (&texture.raw, texture.format.block_copy_size(None)) else { return };
+    let block = if super::format::compact_format_of_mtl(texture.mtl_format).is_some() {
+        Some(4)
+    } else {
+        texture.format.block_copy_size(None)
+    };
+    let (Some(raw), Some(block)) = (&texture.raw, block) else { return };
     let (bw, bh) = texture.format.block_dimensions();
     let three = texture.dimension == wgpu::TextureDimension::D3;
     for mip in 0..texture.mips as usize {
