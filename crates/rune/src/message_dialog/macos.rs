@@ -80,10 +80,13 @@ pub(super) fn button_key_equivalent(
 #[cfg(target_os = "macos")]
 #[allow(unsafe_code)]
 pub(super) mod live {
-    use objc2::rc::autoreleasepool;
+    use std::cell::Cell;
+
+    use block2::RcBlock;
+    use objc2::rc::{Retained, autoreleasepool};
     use objc2::runtime::Bool;
     use objc2::{msg_send, sel};
-    use objc2_app_kit::{NSAlert, NSAlertStyle, NSApplication};
+    use objc2_app_kit::{NSAlert, NSAlertStyle, NSApplication, NSModalResponse, NSWindow};
     use objc2_foundation::{MainThreadMarker, NSString};
 
     use super::{alert_style_raw, button_key_equivalent, map_modal_response, resolve_texts};
@@ -105,39 +108,65 @@ pub(super) mod live {
             // Ensure AppKit's shared application exists so NSAlert::runModal works even before
             // App::run creates a window or event loop.
             let _app = NSApplication::sharedApplication(mtm);
-
-            let alert = NSAlert::new(mtm);
-            alert.setAlertStyle(NSAlertStyle(alert_style_raw(dialog.message_kind())));
-
-            let (primary, informative) = resolve_texts(dialog);
-            alert.setMessageText(&NSString::from_str(&primary));
-            if !informative.is_empty() {
-                alert.setInformativeText(&NSString::from_str(&informative));
-            }
-
-            let buttons = dialog.effective_buttons();
-            let default_idx = resolve_default_button_index(&buttons);
-            let cancel_idx = resolve_cancel_button_index(&buttons);
-
-            for (index, button) in buttons.iter().enumerate() {
-                let ns_button = alert.addButtonWithTitle(&NSString::from_str(button.label()));
-                if let Some(key) = button_key_equivalent(index, default_idx, cancel_idx) {
-                    ns_button.setKeyEquivalent(&NSString::from_str(key));
-                }
-                if button.role() == MessageButtonRole::Destructive {
-                    // SAFETY: `respondsToSelector:` guards the macOS 11+
-                    // `setHasDestructiveAction:` property on `NSButton`.
-                    let responds: Bool = unsafe {
-                        msg_send![&*ns_button, respondsToSelector: sel!(setHasDestructiveAction:)]
-                    };
-                    if responds.as_bool() {
-                        ns_button.setHasDestructiveAction(true);
-                    }
-                }
-            }
-
+            let (alert, count) = alert(mtm, dialog);
             let response = alert.runModal();
-            map_modal_response(response, buttons.len())
+            map_modal_response(response, count)
         })
+    }
+
+    /// Presents `dialog` as a sheet on `window` and calls `done` with the answer once it is
+    /// dismissed. False (and `done` dropped) off the main thread.
+    pub(in super::super) fn show_sheet(
+        dialog: &MessageDialog,
+        window: &NSWindow,
+        done: Box<dyn FnOnce(MessageResult)>,
+    ) -> bool {
+        let Some(mtm) = MainThreadMarker::new() else {
+            return false;
+        };
+        let (alert, count) = alert(mtm, dialog);
+        let done = Cell::new(Some(done));
+        let handler = RcBlock::new(move |response: NSModalResponse| {
+            if let Some(done) = done.take() {
+                done(map_modal_response(response, count));
+            }
+        });
+        alert.beginSheetModalForWindow_completionHandler(window, Some(&handler));
+        true
+    }
+
+    /// The alert for `dialog`, and how many buttons it has.
+    fn alert(mtm: MainThreadMarker, dialog: &MessageDialog) -> (Retained<NSAlert>, usize) {
+        let alert = NSAlert::new(mtm);
+        alert.setAlertStyle(NSAlertStyle(alert_style_raw(dialog.message_kind())));
+
+        let (primary, informative) = resolve_texts(dialog);
+        alert.setMessageText(&NSString::from_str(&primary));
+        if !informative.is_empty() {
+            alert.setInformativeText(&NSString::from_str(&informative));
+        }
+
+        let buttons = dialog.effective_buttons();
+        let default_idx = resolve_default_button_index(&buttons);
+        let cancel_idx = resolve_cancel_button_index(&buttons);
+
+        for (index, button) in buttons.iter().enumerate() {
+            let ns_button = alert.addButtonWithTitle(&NSString::from_str(button.label()));
+            if let Some(key) = button_key_equivalent(index, default_idx, cancel_idx) {
+                ns_button.setKeyEquivalent(&NSString::from_str(key));
+            }
+            if button.role() == MessageButtonRole::Destructive {
+                // SAFETY: `respondsToSelector:` guards the macOS 11+
+                // `setHasDestructiveAction:` property on `NSButton`.
+                let responds: Bool = unsafe {
+                    msg_send![&*ns_button, respondsToSelector: sel!(setHasDestructiveAction:)]
+                };
+                if responds.as_bool() {
+                    ns_button.setHasDestructiveAction(true);
+                }
+            }
+        }
+
+        (alert, buttons.len())
     }
 }

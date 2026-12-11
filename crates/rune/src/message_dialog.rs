@@ -336,6 +336,31 @@ impl MessageDialog {
         system::show(self)
     }
 
+    /// Presents the dialog as a sheet on `window` (macOS: `NSAlert`'s
+    /// `beginSheetModalForWindow:completionHandler:`), without blocking: `done` gets the answer
+    /// on the main thread once the person dismisses it, while the window keeps drawing.
+    /// Returns false, showing nothing and dropping `done`, elsewhere, headless, off the main
+    /// thread, or when the window is gone; then present the dialog another way
+    /// ([`Self::try_show`], off the UI thread where blocking it would freeze the window).
+    #[cfg_attr(not(target_os = "macos"), allow(unused_variables))]
+    pub fn show_sheet(&self, window: &crate::WindowHandle, done: impl FnOnce(MessageResult) + 'static) -> bool {
+        if headless() || crate::compose::offscreen_dialogs_suppressed() {
+            return false;
+        }
+        #[cfg(target_os = "macos")]
+        {
+            let Some(native) = window.native_window() else {
+                return false;
+            };
+            let Some(ns_window) = crate::platform::macos::ns_window(&native) else {
+                return false;
+            };
+            macos::live::show_sheet(self, &ns_window, Box::new(done))
+        }
+        #[cfg(not(target_os = "macos"))]
+        false
+    }
+
     /// Presents the native modal message dialog and returns the 0-based index of the clicked
     /// button, or `None` if dismissed or unsupported.
     ///
