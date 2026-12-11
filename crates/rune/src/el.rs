@@ -89,7 +89,7 @@ pub(crate) use drop::{DropHoverFn, DropSpec};
 pub(crate) use focus::{FocusSpec, ModalSpec, PressFocus};
 pub(crate) use handlers::ActionFn;
 pub(crate) use handler_set::{CustomA11yAction, FarFromBottomBasis, Handlers, IntersectionObserver};
-pub use grid::{GridRow, grid};
+pub use grid::{GridRow, grid, grid_layers};
 pub use handlers::{
     A11yActionHandler, AcceptsDragHandler, AcceptsPayloadHandler, ActionHandler, AnyPressHandler, BoolHandler,
     ButtonHandler, Drag, DragEndHandler, DragHandler, DragPayloadHandler, DragPreviewHandler,

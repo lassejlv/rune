@@ -192,10 +192,10 @@ fn same_visual_cold_semantic(a: &VisualCold, b: &VisualCold) -> bool {
             (None, None) => true,
             (Some(x), Some(y)) => {
                 Rc::ptr_eq(x, y)
-                    || (x.cols == y.cols && x.cell == y.cell && x.caret == y.caret && x.rows.len() == y.rows.len()
+                    || (x.cols == y.cols && x.cell == y.cell && x.paint == y.paint && x.rows.len() == y.rows.len()
                         && x.rows.iter().zip(&y.rows).all(|(p, q)| {
                             Rc::ptr_eq(p, q)
-                                || (p.wraps == q.wraps && p.byte_order == q.byte_order
+                                || (p.wraps == q.wraps && p.byte_order == q.byte_order && p.ink_start == q.ink_start
                                     && p.line.content == q.line.content && p.cells.len() == q.cells.len() && p.fills.len() == q.fills.len())
                         }))
             }

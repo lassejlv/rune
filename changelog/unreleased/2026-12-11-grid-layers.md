@@ -1,0 +1,1 @@
+- `grid_layers` lets a terminal draw images between cell fills and text without duplicating accessible content. `grid` still paints in one pass.

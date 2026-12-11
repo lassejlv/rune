@@ -234,6 +234,66 @@ fn rich_row(text: &str, k: usize) -> Rc<GridRow> {
 }
 
 #[test]
+fn grid_layers_keep_the_same_clipped_ink_and_separate_cached_fills() {
+    struct Layers {
+        row: Rc<GridRow>,
+        split: bool,
+    }
+    fn view(s: &Layers, _: &mut Cx<Layers>) -> El {
+        let at = |e: El| e.absolute(-2.25, -1.0).size(192.0, 18.0);
+        let pane = col().size(175.0, 15.0).clip_soft(0.0);
+        if !s.split {
+            return pane.child(at(grid(24, 8.0, 18.0, vec![s.row.clone()])).key("grid"));
+        }
+        let (fills, ink) = crate::grid_layers(24, 8.0, 18.0, vec![s.row.clone()]);
+        pane.child(at(fills).key("fills"))
+            .child(at(crate::el().fill(Color::WHITE)).key("middle"))
+            .child(at(ink).key("grid"))
+    }
+
+    for scale in [1.0, 1.25, 2.0] {
+        let row = Rc::new(Rc::into_inner(rich_row("terminal text", 0)).unwrap()
+            .foreground_fills().fill(3, 7, Color::BLACK));
+        let mut rt = Runtime::new(Layers { row: row.clone(), split: false }, view, (200.0, 60.0), Env::new(true, scale));
+        rt.frame(0.0);
+        let whole = placed_full(&rt);
+        assert!(whole.len() > 4);
+        assert_eq!(rt.instances[0].params[1], crate::render::KIND_RECT);
+        for (n, split) in [false, true, true, false].into_iter().enumerate() {
+            rt.update(|s, tx| {
+                tx.instant();
+                s.split = split;
+            });
+            rt.frame((n + 1) as f64 / 60.0);
+            let mut actual = placed_full(&rt);
+            if split {
+                assert_eq!(rt.instances[1].params[1], crate::render::KIND_RECT);
+                assert!(rt.instances[1].fill.iter().all(|v| (1.0 - v).abs() <= f32::EPSILON));
+                actual.remove(1);
+            }
+            assert_eq!(actual, whole, "split={split}, scale={scale}");
+        }
+    }
+}
+
+#[test]
+fn a_plain_grid_keeps_one_element_and_one_row_cache() {
+    let rows = vec![row("unchanged", 1)];
+    let mut rt = Runtime::new(Screen { rows: rows.clone() }, view, (240.0, 60.0), Env::new(true, 1.0));
+    rt.frame(0.0);
+    let original = instances(&rt);
+    for n in 1..=3 {
+        rt.invalidate();
+        rt.frame(n as f64 / 60.0);
+        assert_eq!(rt.tree.nodes.iter().filter(|n| n.vis.grid.is_some()).count(), 1);
+        assert_eq!(instances(&rt), original);
+    }
+    assert_eq!(rt.stats.shaped, 0);
+    assert!(rows[0].drawn.borrow().as_ref().is_some_and(|d| d.hits.get() > 0));
+    assert_eq!(std::mem::size_of::<crate::el::grid::Grid>(), std::mem::size_of::<Vec<Rc<GridRow>>>() + 16);
+}
+
+#[test]
 fn drawn_row_hits_cache_across_integer_vertical_scroll_and_matches_fresh_paint() {
     struct ScrollScreen {
         rows: Vec<Rc<GridRow>>,

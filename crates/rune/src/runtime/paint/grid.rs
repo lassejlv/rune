@@ -16,7 +16,7 @@
 use std::rc::Rc;
 
 use super::*;
-use crate::el::grid::{DrawnRow, Grid, GridLine, GridRow, LaidRow};
+use crate::el::grid::{DrawnRow, Grid, GridLine, GridPaint, GridRow, LaidRow};
 
 #[cfg(test)]
 thread_local! {
@@ -51,8 +51,12 @@ impl state::PaintState {
         let origin_pt = [r_exact[0] / s, r_exact[1] / s];
         let px = |pt: f32| rune_motion::snap::grid(pt, s) * s;
         let [cw, ch] = g.cell;
-        let _ = text.begin_text(node.0, false);
-        text.set_glide([0.0; 2]);
+        let fills_only = g.paint == GridPaint::Fills;
+        let ink_only = matches!(g.paint, GridPaint::Ink | GridPaint::InkWithCaret(..));
+        if !fills_only {
+            let _ = text.begin_text(node.0, false);
+            text.set_glide([0.0; 2]);
+        }
         let cols = f32::from(g.cols);
         let x0 = px(origin_pt[0]);
         let x1 = px(origin_pt[0] + cols * cw);
@@ -71,6 +75,44 @@ impl state::PaintState {
             let row_r = [rx0, ry0, rx1, ry1];
             let row_h = ry1 - ry0;
             let y_has_span = y1 > y0;
+            let fills = |instances: &mut Vec<Instance>| {
+                let edge = |e: [f32; 4]| [round(e[0]) + shift[0], round(e[1]) + shift[1], round(e[2]).max(round(e[0]) + 1.0) + shift[0], round(e[3]).max(round(e[1]) + 1.0) + shift[1]];
+
+                // Background and selection runs: a filled box each, under the text.
+                let runs = if fills_only {
+                    &row.fills[..row.fills.len().min(row.ink_start as usize)]
+                } else if ink_only {
+                    &row.fills[row.fills.len().min(row.ink_start as usize)..]
+                } else {
+                    &row.fills[..]
+                };
+                for f in runs {
+                    let fx0 = px(origin_pt[0] + f32::from(f.start) * cw);
+                    let fx1 = px(origin_pt[0] + f32::from(f.end) * cw);
+                    if !(fx1 > fx0 && y_has_span) {
+                        continue;
+                    }
+                    let b = edge([fx0, y0, fx1, y1]);
+                    let (bw, bh) = (b[2] - b[0], b[3] - b[1]);
+                    let fill = premul(f.color, o, srgb);
+                    if bw > 0.0 && bh > 0.0 && fill[3] > 0.0005 {
+                        instances.push(Instance {
+                            rect: [b[0], b[1], bw, bh],
+                            radii: [0.0; 4],
+                            fill,
+                            border: [0.0; 4],
+                            params: [0.0, KIND_RECT, 0.0, 1.0],
+                            uv: [0.0; 4],
+                            clip,
+                            fade: crate::render::pack_fade(fade, clip, clip),
+                        });
+                    }
+                }
+            };
+            if fills_only {
+                fills(instances);
+                continue;
+            }
             let key = |emit: u64| {
                 use std::hash::{Hash, Hasher};
                 let mut h = rune_motion::Fx::default();
@@ -97,7 +139,7 @@ impl state::PaintState {
                     emit,
                 )
                     .hash(&mut h);
-                h.finish()
+                h.finish() ^ u64::from(ink_only)
             };
             let emit_before = text.emit_key();
             let missed_before = text.atlas.missed();
@@ -115,31 +157,7 @@ impl state::PaintState {
             if !laid.cached {
                 pages = None;
             }
-            let edge = |e: [f32; 4]| [round(e[0]) + shift[0], round(e[1]) + shift[1], round(e[2]).max(round(e[0]) + 1.0) + shift[0], round(e[3]).max(round(e[1]) + 1.0) + shift[1]];
-
-            // Background and selection runs: a filled box each, under the text.
-            for f in &row.fills {
-                let fx0 = px(origin_pt[0] + f32::from(f.start) * cw);
-                let fx1 = px(origin_pt[0] + f32::from(f.end) * cw);
-                if !(fx1 > fx0 && y_has_span) {
-                    continue;
-                }
-                let b = edge([fx0, y0, fx1, y1]);
-                let (bw, bh) = (b[2] - b[0], b[3] - b[1]);
-                let fill = premul(f.color, o, srgb);
-                if bw > 0.0 && bh > 0.0 && fill[3] > 0.0005 {
-                    instances.push(Instance {
-                        rect: [b[0], b[1], bw, bh],
-                        radii: [0.0; 4],
-                        fill,
-                        border: [0.0; 4],
-                        params: [0.0, KIND_RECT, 0.0, 1.0],
-                        uv: [0.0; 4],
-                        clip,
-                        fade: crate::render::pack_fade(fade, clip, clip),
-                    });
-                }
-            }
+            fills(instances);
 
             let mut bounds = RowYBounds::empty();
 
@@ -208,7 +226,9 @@ impl state::PaintState {
                 hits: std::cell::Cell::new(0),
             });
         }
-        text.set_emit(crate::text::outline::Emit::Atlas);
+        if !fills_only {
+            text.set_emit(crate::text::outline::Emit::Atlas);
+        }
     }
 
     /// Row `row`'s shaped line and cells at this scale, width, flow, and text epoch, shaped on

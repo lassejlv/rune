@@ -28,6 +28,7 @@ pub struct GridRow {
     pub(crate) line: TextSpec,
     pub(crate) cells: Vec<GridCell>,
     pub(crate) fills: Vec<GridFill>,
+    pub(crate) ink_start: u32,
     pub(crate) over: Option<Shape>,
     /// The row's shaped line and cells at the scale, width, and text epoch they were shaped for.
     pub(crate) laid: RefCell<Option<LaidRow>>,
@@ -120,7 +121,7 @@ impl GridRow {
     /// `spans` (colour, weight, italic, single underline) over `style`.
     pub fn new(text: impl super::IntoTextStr, spans: Vec<Span>, style: TextStyle) -> GridRow {
         let line = super::rich(text, spans).font(style).truncate_fade_width(0.0);
-        GridRow { line: spec_of(line, false), cells: Vec::new(), fills: Vec::new(), over: None, laid: RefCell::new(None), drawn: RefCell::new(None), wraps: false, byte_order: false }
+        GridRow { line: spec_of(line, false), cells: Vec::new(), fills: Vec::new(), ink_start: u32::MAX, over: None, laid: RefCell::new(None), drawn: RefCell::new(None), wraps: false, byte_order: false }
     }
 
     /// A cell drawn on its own at column `col`, `width` columns wide: a wide or fallback glyph
@@ -157,6 +158,14 @@ impl GridRow {
         if end > start {
             self.fills.push(GridFill { start, end, color });
         }
+        self
+    }
+
+    /// In [`grid_layers`], paint subsequent [`Self::fill`] runs with the text, just before
+    /// its glyphs. Use this for selection highlights that must cover an intervening image.
+    /// A single-pass [`grid`] draws all the fills in order as usual.
+    pub fn foreground_fills(mut self) -> GridRow {
+        self.ink_start = self.fills.len() as u32;
         self
     }
 
@@ -216,8 +225,25 @@ pub(crate) struct Grid {
     pub(crate) cols: u16,
     pub(crate) cell: [f32; 2],
     pub(crate) rows: Vec<Rc<GridRow>>,
-    /// The cursor's cell (column, row), as the accessibility tree's caret.
-    pub(crate) caret: Option<(u16, u16)>,
+    pub(crate) paint: GridPaint,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum GridPaint {
+    All,
+    AllWithCaret(u16, u16),
+    Fills,
+    Ink,
+    InkWithCaret(u16, u16),
+}
+
+impl GridPaint {
+    pub(crate) fn caret(self) -> Option<(u16, u16)> {
+        match self {
+            Self::AllWithCaret(col, row) | Self::InkWithCaret(col, row) => Some((col, row)),
+            _ => None,
+        }
+    }
 }
 
 impl std::fmt::Debug for Grid {
@@ -231,9 +257,24 @@ impl std::fmt::Debug for Grid {
 /// height are clipped by it as any content is. Accessibility reads it as a terminal with a
 /// text line per row, each ending in a line break unless it [wraps](GridRow::wraps) on.
 pub fn grid(cols: u16, cell_w: f32, cell_h: f32, rows: Vec<Rc<GridRow>>) -> El {
+    grid_pass(cols, [cell_w, cell_h], rows, GridPaint::All)
+}
+
+/// A [`grid`] in two elements, for placing content behind text but above [`GridRow::fill`]
+/// runs. Give both elements the same geometry and clip. The first paints background fills;
+/// the second paints [`GridRow::foreground_fills`], the line, pinned cells and shapes, and
+/// owns the accessible text and caret.
+pub fn grid_layers(cols: u16, cell_w: f32, cell_h: f32, rows: Vec<Rc<GridRow>>) -> (El, El) {
+    let cell = [cell_w, cell_h];
+    (grid_pass(cols, cell, rows.clone(), GridPaint::Fills), grid_pass(cols, cell, rows, GridPaint::Ink))
+}
+
+fn grid_pass(cols: u16, cell: [f32; 2], rows: Vec<Rc<GridRow>>, paint: GridPaint) -> El {
     let mut e = base(FlexDirection::Row);
-    e.vis.cold_mut().grid = Some(Rc::new(Grid { cols, cell: [cell_w, cell_h], rows, caret: None }));
-    e.set_role_name("terminal");
+    e.vis.cold_mut().grid = Some(Rc::new(Grid { cols, cell, rows, paint }));
+    if paint != GridPaint::Fills {
+        e.set_role_name("terminal");
+    }
     e
 }
 
@@ -243,7 +284,11 @@ impl El {
     /// draws nothing; leave it unset while the program hides its cursor.
     pub fn grid_caret(mut self, col: u16, row: u16) -> Self {
         if let Some(g) = self.vis.cold_mut().grid.as_mut().and_then(Rc::get_mut) {
-            g.caret = Some((col, row));
+            g.paint = match g.paint {
+                GridPaint::All | GridPaint::AllWithCaret(..) => GridPaint::AllWithCaret(col, row),
+                GridPaint::Ink | GridPaint::InkWithCaret(..) => GridPaint::InkWithCaret(col, row),
+                GridPaint::Fills => GridPaint::Fills,
+            };
         }
         self
     }

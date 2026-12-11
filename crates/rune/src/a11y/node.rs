@@ -267,7 +267,7 @@ pub(super) fn print(view: SemanticView<'_>, i: usize, resolved_role: Role, w: &W
     // A grid's rows, each kept while unchanged.
     if let Some(g) = n.vis.grid.as_deref() {
         g.rows.iter().for_each(|row| (std::rc::Rc::as_ptr(row) as usize).hash(&mut h));
-        g.caret.hash(&mut h);
+        g.paint.hash(&mut h);
     }
     h.finish()
 }

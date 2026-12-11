@@ -92,7 +92,10 @@ pub(super) fn text_nodes(view: SemanticView<'_>, i: usize, w: &Walk, out: &mut V
     let n = &nodes[i];
     if n.is_secure() || n.role() == "list-marker" { return; }
     if let Some(g) = n.vis.grid.as_deref() {
-        return grid_rows(view, i, g, w, out);
+        if g.paint != crate::el::grid::GridPaint::Fills {
+            grid_rows(view, i, g, w, out);
+        }
+        return;
     }
     let Some(spec) = n.text_spec() else { return };
     let me = out.len() - 1;
@@ -343,7 +346,7 @@ fn grid_rows(view: SemanticView<'_>, i: usize, g: &crate::el::grid::Grid, w: &Wa
         run.set_word_starts(starts);
         let id = line_id(n.id, k);
         // The cursor's cell is the caret, so a reader follows typing and output.
-        if let Some((col, _)) = g.caret.filter(|c| usize::from(c.1) == k) {
+        if let Some((col, _)) = g.paint.caret().filter(|c| usize::from(c.1) == k) {
             // Past the text, the caret sits before the line break, at the row's end.
             let at = TextPosition { node: id, character_index: crate::el::GridRow::char_at(&places[..read], col) };
             out[me].1.set_text_selection(TextSelection { anchor: at, focus: at });
