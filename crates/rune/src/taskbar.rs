@@ -12,7 +12,10 @@
 //! macOS shows the badge on the Dock icon, for the app as a whole: by default the saturating sum
 //! of its windows' counts (`NSDockTile.badgeLabel`), or an app-wide override set via
 //! [`set_app_badge`] that persists across window open and close (including after the last window
-//! closes); the Dock has no progress bar, so progress shows nothing there.
+//! closes). The Dock has no progress bar of its own, so the most pressing progress of the app's
+//! windows (`None < Normal < Busy < Paused < Error`) draws as a bar across the bottom of the
+//! icon (an `NSProgressIndicator` over the icon in the tile's content view), gone with the
+//! last.
 //!
 //! Linux emits `com.canonical.Unity.LauncherEntry` `Update(app_uri, properties)` signals on the
 //! session D-Bus (when the `dbus` feature is enabled), supported by GNOME Dash-to-Dock / Ubuntu
@@ -40,12 +43,28 @@ pub enum TaskbarProgress {
     /// No bar.
     #[default]
     None,
+    /// Work this far along, in percent (above 100 reads as 100): a bar that fills.
+    Normal(u8),
     /// Work runs with no known end: Windows' indeterminate bar.
     Busy,
     /// Work waits on the person: a full amber bar.
     Paused,
     /// Work failed: a full red bar.
     Error,
+}
+
+impl TaskbarProgress {
+    /// Which of two windows' bars an app-wide bar shows: `None < Normal < Busy < Paused < Error`.
+    #[cfg(any(test, target_os = "macos", all(target_os = "linux", feature = "dbus")))]
+    pub(crate) fn priority(self) -> u8 {
+        match self {
+            TaskbarProgress::None => 0,
+            TaskbarProgress::Normal(_) => 1,
+            TaskbarProgress::Busy => 2,
+            TaskbarProgress::Paused => 3,
+            TaskbarProgress::Error => 4,
+        }
+    }
 }
 
 /// A window's taskbar state.
@@ -162,7 +181,10 @@ pub(crate) fn apply_to_window(window: &winit::window::Window, state: Taskbar) {
     #[cfg(target_os = "windows")]
     crate::platform::win32::taskbar::set(window, state);
     #[cfg(target_os = "macos")]
-    macos::set_window_count(u64::from(window.id()), state.count());
+    {
+        macos::set_window_count(u64::from(window.id()), state.count());
+        macos::set_window_progress(u64::from(window.id()), state.shown_progress());
+    }
     #[cfg(target_os = "linux")]
     linux::set(u64::from(window.id()), state);
 }

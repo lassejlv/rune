@@ -93,10 +93,10 @@ impl LauncherEntryState {
     }
 
     /// Combines two launcher contributions: saturating `i64` count sum, highest-priority progress
-    /// (`None < Busy < Paused < Error`), and logical OR urgency.
+    /// (`None < Normal < Busy < Paused < Error`), and logical OR urgency.
     pub(crate) fn merge(self, other: Self) -> Self {
         let count = self.count.max(0).saturating_add(other.count.max(0));
-        let progress = if progress_rank(other.progress) > progress_rank(self.progress) {
+        let progress = if other.progress.priority() > self.progress.priority() {
             other.progress
         } else {
             self.progress
@@ -112,12 +112,14 @@ impl LauncherEntryState {
     ///
     /// Unity `LauncherEntry` has no separate indeterminate progress flag:
     /// - `None` -> `(0.0, false)`
+    /// - `Normal(percent)` -> `(percent / 100, true)`
     /// - `Busy` -> `(0.0, true)`
     /// - `Paused` -> `(1.0, true)` (matches Windows' full paused bar)
     /// - `Error` -> `(1.0, true)` with `urgent = true` (matches Windows' full error bar)
     pub(crate) fn progress_fields(self) -> (f64, bool) {
         match self.progress {
             TaskbarProgress::None => (0.0, false),
+            TaskbarProgress::Normal(percent) => (f64::from(percent.min(100)) / 100.0, true),
             TaskbarProgress::Busy => (0.0, true),
             TaskbarProgress::Paused | TaskbarProgress::Error => (1.0, true),
         }
@@ -138,7 +140,8 @@ impl LauncherEntryState {
     }
 }
 
-/// Priority rank for [`TaskbarProgress`] aggregation (`None < Busy < Paused < Error`).
+/// [`TaskbarProgress`] on the cross-process wire: `None`, `Busy`, `Paused` and `Error` as 0 to
+/// 3, `Normal(percent)` as 10 plus the percent.
 #[cfg(any(test, all(target_os = "linux", feature = "dbus")))]
 pub(crate) fn progress_rank(progress: TaskbarProgress) -> u8 {
     match progress {
@@ -146,6 +149,7 @@ pub(crate) fn progress_rank(progress: TaskbarProgress) -> u8 {
         TaskbarProgress::Busy => 1,
         TaskbarProgress::Paused => 2,
         TaskbarProgress::Error => 3,
+        TaskbarProgress::Normal(percent) => 10 + percent.min(100),
     }
 }
 
@@ -157,6 +161,7 @@ pub(crate) fn progress_from_rank(rank: u8) -> TaskbarProgress {
         0 => TaskbarProgress::None,
         1 => TaskbarProgress::Busy,
         2 => TaskbarProgress::Paused,
+        10..=110 => TaskbarProgress::Normal(rank - 10),
         _ => TaskbarProgress::Error,
     }
 }

@@ -563,3 +563,16 @@ fn zbus_update_signal_wire_encoding_and_names() {
     assert_eq!(urgent.value_signature().to_string(), "b");
     assert!(matches!(&**urgent, Value::Bool(true)));
 }
+#[test]
+fn a_bar_with_a_value_fills_and_crosses_the_wire() {
+    let state = LauncherEntryState::from_taskbar(&Taskbar::new().progress(TaskbarProgress::Normal(40)));
+    assert_eq!(state.progress_fields(), (0.4, true));
+    let (count, rank, urgent) = state.to_wire();
+    assert_eq!(LauncherEntryState::from_wire(count, rank, urgent), state);
+    let over = LauncherEntryState::from_taskbar(&Taskbar::new().progress(TaskbarProgress::Normal(250)));
+    assert_eq!(over.progress_fields(), (1.0, true));
+    let busy = LauncherEntryState::from_taskbar(&Taskbar::new().progress(TaskbarProgress::Busy));
+    assert_eq!(state.merge(busy).progress, TaskbarProgress::Busy, "Normal < Busy");
+    assert_eq!(busy.merge(state).progress, TaskbarProgress::Busy);
+    assert_eq!(LauncherEntryState::EMPTY.merge(state).progress, TaskbarProgress::Normal(40));
+}

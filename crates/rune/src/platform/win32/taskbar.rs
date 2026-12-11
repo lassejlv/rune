@@ -18,7 +18,7 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use rustc_hash::FxHashMap;
 use windows::Win32::Foundation::HWND;
 use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx};
-use windows::Win32::UI::Shell::{ITaskbarList3, TBPF_ERROR, TBPF_INDETERMINATE, TBPF_NOPROGRESS, TBPF_PAUSED, TBPFLAG, TaskbarList};
+use windows::Win32::UI::Shell::{ITaskbarList3, TBPF_ERROR, TBPF_INDETERMINATE, TBPF_NOPROGRESS, TBPF_NORMAL, TBPF_PAUSED, TBPFLAG, TaskbarList};
 use windows::Win32::UI::WindowsAndMessaging::HICON;
 use windows::core::PCWSTR;
 
@@ -147,12 +147,14 @@ fn apply(list: &ITaskbarList3, icons: &mut FxHashMap<(u32, i32), isize>, hwnd: H
         if before.progress != state.progress {
             let flag: TBPFLAG = match state.progress {
                 TaskbarProgress::None => TBPF_NOPROGRESS,
+                TaskbarProgress::Normal(_) => TBPF_NORMAL,
                 TaskbarProgress::Busy => TBPF_INDETERMINATE,
                 TaskbarProgress::Paused => TBPF_PAUSED,
                 TaskbarProgress::Error => TBPF_ERROR,
             };
             // A paused or failed bar shows its value: full.
             if matches!(state.progress, TaskbarProgress::Paused | TaskbarProgress::Error) { list.SetProgressValue(hwnd, 1, 1).ok(); }
+            if let TaskbarProgress::Normal(percent) = state.progress { list.SetProgressValue(hwnd, u64::from(percent.min(100)), 100).ok(); }
             list.SetProgressState(hwnd, flag).ok();
         }
         if before.badge != state.badge {

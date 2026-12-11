@@ -1,4 +1,4 @@
-//! macOS Dock icon badge state machine and single `NSDockTile` writer.
+//! macOS Dock icon badge and progress state machines and the single `NSDockTile` writer.
 //!
 //! Both per-window counts ([`crate::WindowHandle::set_taskbar`]) and the app-wide override
 //! ([`crate::taskbar::set_app_badge`]) flow through [`DockBadgeState`] so opening, updating, or
@@ -6,6 +6,8 @@
 //! restores the live per-window saturating aggregate immediately.
 
 use std::collections::HashMap;
+
+use crate::taskbar::TaskbarProgress;
 
 /// Formats a resolved Dock badge count for `NSDockTile.badgeLabel`:
 /// `None` clears the badge (`0`), and `Some(n.to_string())` displays `n`.
@@ -81,9 +83,47 @@ impl DockBadgeState {
     }
 }
 
+/// Which progress the Dock icon shows: the most pressing of the app's windows'.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct DockProgressState {
+    /// Windows with a bar, keyed by `u64::from(WindowId)`.
+    windows: HashMap<u64, TaskbarProgress>,
+}
+
+impl DockProgressState {
+    /// The bar the Dock icon shows: the highest-priority one, the larger percent between
+    /// windows that both show one.
+    pub(crate) fn effective(&self) -> TaskbarProgress {
+        self.windows
+            .values()
+            .copied()
+            .max_by_key(|p| match p {
+                TaskbarProgress::Normal(percent) => (p.priority(), *percent),
+                _ => (p.priority(), 0),
+            })
+            .unwrap_or_default()
+    }
+
+    /// Sets (`None` clears) a window's bar. Returns the Dock's bar when it changed.
+    pub(crate) fn set_window(&mut self, window_id: u64, progress: TaskbarProgress) -> Option<TaskbarProgress> {
+        let before = self.effective();
+        if progress == TaskbarProgress::None {
+            self.windows.remove(&window_id);
+        } else {
+            self.windows.insert(window_id, progress);
+        }
+        let after = self.effective();
+        (after != before).then_some(after)
+    }
+}
+
 #[cfg(target_os = "macos")]
 mod runtime {
-    use super::{DockBadgeState, badge_label_for};
+    use super::{DockBadgeState, DockProgressState, badge_label_for};
+    use crate::taskbar::TaskbarProgress;
+    use objc2::rc::Retained;
+    use objc2_app_kit::{NSImageView, NSProgressIndicator, NSProgressIndicatorStyle, NSView};
+    use objc2_foundation::{NSPoint, NSRect, NSSize};
     use crate::taskbar::AppBadgeError;
     use objc2::MainThreadMarker;
     use objc2_app_kit::NSApplication;
@@ -93,6 +133,60 @@ mod runtime {
     thread_local! {
         /// Main-thread state for Rune's single macOS Dock badge writer.
         static STATE: RefCell<DockBadgeState> = RefCell::new(DockBadgeState::default());
+        /// Main-thread state for the Dock icon's progress bar.
+        static PROGRESS: RefCell<DockProgressState> = RefCell::new(DockProgressState::default());
+        /// The tile's content while a bar shows: the app icon with the bar over it, kept so a
+        /// new value only moves the bar.
+        static TILE: RefCell<Option<(Retained<NSImageView>, Retained<NSProgressIndicator>)>> =
+            const { RefCell::new(None) };
+    }
+
+    /// Draws `progress` across the bottom of the Dock icon, or puts the plain icon back.
+    fn write_progress(app: &NSApplication, mtm: MainThreadMarker, progress: TaskbarProgress) {
+        let tile = app.dockTile();
+        if progress == TaskbarProgress::None {
+            tile.setContentView(None);
+            tile.display();
+            TILE.with_borrow_mut(|views| *views = None);
+            return;
+        }
+        let (value, indeterminate) = match progress {
+            TaskbarProgress::Normal(percent) => (f64::from(percent.min(100)), false),
+            TaskbarProgress::Busy => (0.0, true),
+            TaskbarProgress::Paused | TaskbarProgress::Error | TaskbarProgress::None => (100.0, false),
+        };
+        TILE.with_borrow_mut(|views| {
+            let (icon, bar) = views.get_or_insert_with(|| {
+                let size = tile.size();
+                let icon = NSImageView::initWithFrame(mtm.alloc(), NSRect::new(NSPoint::new(0.0, 0.0), size));
+                icon.setImage(app.applicationIconImage().as_deref());
+                let inset = size.width * 0.12;
+                let frame = NSRect::new(NSPoint::new(inset, size.height * 0.06), NSSize::new(size.width - 2.0 * inset, 20.0));
+                let bar = NSProgressIndicator::initWithFrame(mtm.alloc(), frame);
+                bar.setStyle(NSProgressIndicatorStyle::Bar);
+                bar.setMinValue(0.0);
+                bar.setMaxValue(100.0);
+                icon.addSubview(&bar);
+                (icon, bar)
+            });
+            bar.setIndeterminate(indeterminate);
+            bar.setDoubleValue(value);
+            let view: &NSView = icon;
+            tile.setContentView(Some(view));
+        });
+        tile.display();
+    }
+
+    pub(super) fn set_window_progress(window_id: u64, progress: TaskbarProgress) {
+        let Some(mtm) = MainThreadMarker::new() else {
+            return;
+        };
+        let next = PROGRESS.with_borrow_mut(|state| state.set_window(window_id, progress));
+        if let Some(effective) = next
+            && let Some(app) = crate::platform::macos::appearance::existing_shared_app(mtm)
+        {
+            write_progress(&app, mtm, effective);
+        }
     }
 
     fn write_dock_tile(app: &NSApplication, count: u32) {
@@ -117,6 +211,7 @@ mod runtime {
         let Some(mtm) = MainThreadMarker::new() else {
             return;
         };
+        set_window_progress(window_id, TaskbarProgress::None);
         let next = STATE.with_borrow_mut(|state| state.remove_window(window_id));
         if let Some(effective) = next
             && let Some(app) = crate::platform::macos::appearance::existing_shared_app(mtm)
@@ -141,6 +236,11 @@ mod runtime {
 #[cfg(target_os = "macos")]
 pub(crate) fn set_window_count(window_id: u64, count: u32) {
     runtime::set_window_count(window_id, count);
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) fn set_window_progress(window_id: u64, progress: crate::taskbar::TaskbarProgress) {
+    runtime::set_window_progress(window_id, progress);
 }
 
 #[cfg(target_os = "macos")]

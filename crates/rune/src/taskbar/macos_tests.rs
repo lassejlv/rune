@@ -1,4 +1,5 @@
-use super::{DockBadgeState, badge_label_for};
+use super::{DockBadgeState, DockProgressState, badge_label_for};
+use crate::taskbar::TaskbarProgress;
 use crate::taskbar::{AppBadgeError, set_app_badge};
 
 #[test]
@@ -187,4 +188,17 @@ fn set_app_badge_off_main_thread_returns_not_main_thread() {
     })
     .join()
     .expect("worker thread completed");
+}
+
+#[test]
+fn the_dock_shows_the_most_pressing_bar_of_the_windows() {
+    let mut state = DockProgressState::default();
+    assert_eq!(state.effective(), TaskbarProgress::None);
+    assert_eq!(state.set_window(1, TaskbarProgress::Normal(40)), Some(TaskbarProgress::Normal(40)));
+    assert_eq!(state.set_window(2, TaskbarProgress::Normal(70)), Some(TaskbarProgress::Normal(70)));
+    assert_eq!(state.set_window(1, TaskbarProgress::Normal(50)), None, "window 2's bar stays in front");
+    assert_eq!(state.set_window(1, TaskbarProgress::Error), Some(TaskbarProgress::Error));
+    assert_eq!(state.set_window(2, TaskbarProgress::Busy), None);
+    assert_eq!(state.set_window(1, TaskbarProgress::None), Some(TaskbarProgress::Busy));
+    assert_eq!(state.set_window(2, TaskbarProgress::None), Some(TaskbarProgress::None));
 }
