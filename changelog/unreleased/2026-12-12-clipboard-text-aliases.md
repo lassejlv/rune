@@ -1,0 +1,1 @@
+- `rune::clipboard::is_plain_text_mime` exposes the same plain-text alias check Rune uses to read clipboard offers, including X11 text targets.

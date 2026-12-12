@@ -31,10 +31,10 @@ pub(crate) use rune_transfer::clipboard::tiff_to_png;
 pub use rune_transfer::clipboard::{
     ClipboardContent, ClipboardImage, ClipboardOffer, ClipboardSubscription, ClipboardWrite,
     CopyError, CopyImageError, MAX_FORMAT_BYTES, MAX_IMAGE_BYTES, MAX_WEB_FILES, MemoryClipboard,
-    SecretCopy, SecretState, WebFile, is_valid_mime, memory, sanitize_html,
+    SecretCopy, SecretState, WebFile, is_plain_text_mime, is_valid_mime, memory, sanitize_html,
 };
 pub(crate) use rune_transfer::clipboard::{
-    CopyReply, Forms, Purpose, Reply, Request, Route, is_plain_text_mime, valid_image_size,
+    CopyReply, Forms, Purpose, Reply, Request, Route, valid_image_size,
 };
 #[cfg(all(
     unix,
