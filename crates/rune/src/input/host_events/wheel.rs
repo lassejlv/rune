@@ -21,6 +21,10 @@ pub(crate) const fn delta_pinch_enabled(is_macos: bool) -> bool {
 /// Translates a host-neutral wheel input (window points) into runtime pinch-wheel, `WheelEvent`,
 /// or pointer-less phase begin/end notifications, scaled into view points.
 pub(crate) fn wheel_core(rt: &mut RuntimeCore, input: WheelInput) -> WheelOutcome {
+    dispatch_wheel(rt, input, None)
+}
+
+fn dispatch_wheel(rt: &mut RuntimeCore, input: WheelInput, ticks_x: Option<f32>) -> WheelOutcome {
     match rt.pointer() {
         // Off macOS a trackpad pinch is a Ctrl + wheel; exclude Alt/Option so Ctrl+Option+wheel
         // stays an ordinary scroll/pan.
@@ -36,6 +40,7 @@ pub(crate) fn wheel_core(rt: &mut RuntimeCore, input: WheelInput) -> WheelOutcom
                     .precise(input.precise)
                     .notch(input.notch)
                     .ticks(input.ticks)
+                    .ticks_x(ticks_x)
                     .unrouted_dy(input.unrouted_dy.map(|dy| dy / zoom))
                     .page(input.page),
             );
@@ -312,9 +317,15 @@ pub(crate) fn wheel_from_delta_with_cancel(
             pinch: delta_pinch_enabled(cfg!(target_os = "macos")),
         },
     );
-    wheel_core(rt, input)
+    dispatch_wheel(rt, input, horizontal_ticks(delta))
 }
 
+fn horizontal_ticks(delta: MouseScrollDelta) -> Option<f32> {
+    match delta {
+        MouseScrollDelta::LineDelta(x, _) => Some(clean_zero(x)),
+        MouseScrollDelta::PixelDelta(_) => None,
+    }
+}
 
 #[cfg(test)]
 pub(crate) fn windows_wheel_from_delta_with_count(
@@ -347,7 +358,7 @@ pub(crate) fn windows_wheel_from_delta_with_count(
             pinch: true,
         },
     );
-    wheel_core(rt, input)
+    dispatch_wheel(rt, input, horizontal_ticks(delta))
 }
 
 /// Translates a winit `MouseWheel` event into runtime pinch-wheel, `WheelEvent`, or

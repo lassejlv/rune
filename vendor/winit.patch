@@ -4073,6 +4073,14 @@ index 79f5c11..f060883 100644
          }
      }
  
+@@ -1080,6 +1153,7 @@ impl EventProcessor {
+             // those. In practice, even clicky scroll wheels appear to be reported by
+             // evdev (and XInput2 in turn) as axis motion, so we don't otherwise
+             // special-case these button presses.
++            4..=7 if state == ElementState::Released => return,
+             4..=7 => WindowEvent::MouseWheel {
+                 device_id,
+                 delta: match event.detail {
 diff --git a/src/platform_impl/linux/x11/ime/callbacks.rs b/src/platform_impl/linux/x11/ime/callbacks.rs
 index fa0fa5c..af70baf 100644
 --- a/src/platform_impl/linux/x11/ime/callbacks.rs

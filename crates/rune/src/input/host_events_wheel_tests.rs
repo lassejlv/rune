@@ -659,6 +659,32 @@ fn windows_wheel_metadata_preserves_ticks_unrouted_dy_and_page_across_shift_and_
 }
 
 #[test]
+fn native_horizontal_ticks_are_independent_of_point_scaling_and_shift() {
+    fn view(_: &Vec<WheelEvent>, cx: &mut Cx<Vec<WheelEvent>>) -> El {
+        cx.zoom(2.0);
+        el().size(200.0, 100.0).hit().on_wheel(|s: &mut Vec<WheelEvent>, ev, _| { s.push(ev); true })
+    }
+    let mut rt = Runtime::new(Vec::new(), view, (400.0, 200.0), Env::new(true, 1.0));
+    rt.core_mut().set_wheel_line(Some(60.0));
+    rt.frame(0.0);
+    rt.pointer_move(50.0, 50.0);
+    let shift = crate::Mods { shift: true, ..Default::default() };
+    for delta in [
+        MouseScrollDelta::LineDelta(1.0, 0.0),
+        MouseScrollDelta::LineDelta(-0.5, 0.0),
+        MouseScrollDelta::LineDelta(0.0, 1.0),
+        MouseScrollDelta::PixelDelta(PhysicalPosition::new(48.0, 0.0)),
+    ] {
+        wheel_from_delta(rt.core_mut(), delta, GesturePhase::Moved, 2.0, shift);
+    }
+    rt.frame(DT);
+    assert_eq!(rt.state.iter().map(|ev| ev.ticks_x).collect::<Vec<_>>(), [Some(1.0), Some(-0.5), Some(0.0), None]);
+    assert_eq!(rt.state[0].dx, 30.0);
+    assert_eq!(rt.state[2].ticks, Some(1.0));
+    assert_eq!(rt.state[3].dx, 12.0);
+}
+
+#[test]
 fn wheel_from_delta_and_web_helpers_populate_metadata_with_zoom() {
     #[derive(Default)]
     struct S { seen: Vec<WheelEvent> }

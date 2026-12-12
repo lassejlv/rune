@@ -1,0 +1,1 @@
+- X11 wheel buttons now scroll only on press, and native `WheelEvent::ticks_x` reports horizontal notches independently of point scaling, zoom and Shift rerouting.

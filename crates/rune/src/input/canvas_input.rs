@@ -109,6 +109,8 @@ pub struct WheelEvent {
     /// is `true`), holds the raw vertical page count. `None` for point-precise deltas (trackpads,
     /// `DOM_DELTA_PIXEL`, touch pans).
     pub ticks: Option<f32>,
+    /// Native horizontal line deltas before scaling or Shift rerouting. `None` for pixel input.
+    pub ticks_x: Option<f32>,
     /// Pre-shift vertical delta in view points when Shift re-routed a vertical wheel delta into
     /// [`Self::dx`]; `None` when no Shift re-routing occurred (fall back to [`Self::dy`]). Always
     /// in view points—never mixed with raw notch counts—and computed along the vertical axis for
@@ -169,6 +171,8 @@ impl WheelEvent {
         /// assert_eq!(WheelEvent::new(0.0, -12.0).ticks, None);
         /// ```
         ticks: Option<f32>;
+        /// Sets raw horizontal line-delta notches.
+        ticks_x: Option<f32>;
         /// Sets the pre-shift vertical delta in view points (`WheelEvent::unrouted_dy`).
         ///
         /// ```
@@ -748,4 +752,3 @@ impl Tx {
     /// Other handlers see `Primary`.
     pub fn button(&self) -> PointerButton { self.button }
 }
-
