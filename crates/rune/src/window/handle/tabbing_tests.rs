@@ -15,6 +15,9 @@ fn window_handle_tabbing_is_noop_when_unbound_or_closed() {
     assert!(!a.select_previous_tab());
     assert!(!a.select_tab());
     assert!(!a.on_new_tab(|| {}));
+    assert!(!a.tabs_in_titlebar(None, |_| {}));
+    assert!(!a.select_tab_at(Some(0)));
+    assert!(!a.move_tab(1));
 
     a.mark_closed(None);
     b.mark_closed(None);

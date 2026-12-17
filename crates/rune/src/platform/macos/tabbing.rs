@@ -8,10 +8,13 @@ use std::rc::Rc;
 
 use objc2::MainThreadMarker;
 use objc2::rc::{Retained, Weak};
-use objc2::runtime::{AnyClass, AnyObject, Bool, Sel};
-use objc2::sel;
-use objc2_app_kit::{NSWindow, NSWindowOrderingMode, NSWindowStyleMask, NSWindowTabbingMode};
-use objc2_foundation::NSString;
+use objc2::runtime::{AnyClass, AnyObject, Bool, ProtocolObject, Sel};
+use objc2::{Message, sel};
+use objc2_app_kit::{
+    NSAutoresizingMaskOptions, NSColor, NSView, NSWindow, NSWindowDidUpdateNotification, NSWindowOrderingMode,
+    NSWindowStyleMask, NSWindowTabbingMode,
+};
+use objc2_foundation::{NSNotification, NSNotificationCenter, NSObjectProtocol, NSString};
 
 use crate::MacTabbingMode;
 use crate::window::spec::{TabbingEligibility, can_add_tabbed_window};
@@ -259,6 +262,49 @@ pub(crate) fn select_in_group(window: &winit::window::Window) -> bool {
     select_in_group_on(&*ns)
 }
 
+/// Selects tab `index` of `window`'s native tab group (the last one for `None` or past the end),
+/// giving it the keyboard while the app is active, as clicking its tab does.
+pub(crate) fn select_tab_at(window: &winit::window::Window, index: Option<usize>) -> bool {
+    let Some(mtm) = MainThreadMarker::new() else { return false };
+    let Some(ns) = super::ns_window(window) else { return false };
+    let (Some(group), Some(tabs)) = (ns.tabGroup(), ns.tabbedWindows()) else { return false };
+    let count = tabs.count();
+    if count == 0 {
+        return false;
+    }
+    let target = tabs.objectAtIndex(index.map_or(count - 1, |i| i.min(count - 1)));
+    if objc2_app_kit::NSApplication::sharedApplication(mtm).isActive() {
+        target.makeKeyAndOrderFront(None);
+    } else {
+        group.setSelectedWindow(Some(&target));
+    }
+    true
+}
+
+/// Moves `window`'s tab `by` places along its native tab group, clamped to the ends, keeping it
+/// selected.
+pub(crate) fn move_tab(window: &winit::window::Window, by: isize) -> bool {
+    let Some(mtm) = MainThreadMarker::new() else { return false };
+    let Some(ns) = super::ns_window(window) else { return false };
+    let (Some(group), Some(tabs)) = (ns.tabGroup(), ns.tabbedWindows()) else { return false };
+    let count = tabs.count() as isize;
+    let Some(from) = (0..tabs.count()).find(|&i| std::ptr::eq(Retained::as_ptr(&tabs.objectAtIndex(i)), Retained::as_ptr(&ns))) else {
+        return false;
+    };
+    let to = (from as isize + by).clamp(0, count - 1);
+    if to == from as isize {
+        return false;
+    }
+    group.removeWindow(&ns);
+    group.insertWindow_atIndex(&ns, to);
+    if objc2_app_kit::NSApplication::sharedApplication(mtm).isActive() {
+        ns.makeKeyAndOrderFront(None);
+    } else {
+        group.setSelectedWindow(Some(&ns));
+    }
+    true
+}
+
 type NewTab = Rc<dyn Fn()>;
 
 thread_local! {
@@ -311,6 +357,145 @@ pub(crate) fn on_new_tab(window: &winit::window::Window, handler: NewTab) -> boo
         let mut handlers = slot.borrow_mut();
         handlers.retain(|(w, _)| w.load().is_some_and(|w| !std::ptr::eq(Retained::as_ptr(&w), Retained::as_ptr(&ns))));
         handlers.push((Weak::from_retained(&ns), handler));
+    });
+    true
+}
+
+/// A window whose native tab bar sits in its titlebar row, and the observer that keeps it there.
+struct InlineTabs {
+    window: Weak<NSWindow>,
+    observer: Retained<ProtocolObject<dyn NSObjectProtocol>>,
+}
+
+thread_local! {
+    static INLINE_TABS: RefCell<Vec<InlineTabs>> = const { RefCell::new(Vec::new()) };
+}
+
+/// The views under `view` whose class is `name`, depth first. AppKit's Swift classes carry a
+/// mangled Objective-C name ending in theirs.
+fn views_named(view: &NSView, name: &str, out: &mut Vec<Retained<NSView>>) {
+    if view.class().name().to_bytes().ends_with(name.as_bytes()) {
+        out.push(view.retain());
+    }
+    for child in view.subviews().iter() {
+        views_named(&child, name, out);
+    }
+}
+
+fn first_named(view: &NSView, name: &str) -> Option<Retained<NSView>> {
+    let mut found = Vec::new();
+    views_named(view, name, &mut found);
+    found.into_iter().next()
+}
+
+/// Moves `window`'s tab bar, while it shows one, from AppKit's row below the titlebar into the
+/// titlebar beside the traffic lights, hiding the emptied row; tints the tabs with `tint` (the
+/// selected tab's glass, the bar's track left clear over the window's background). AppKit keeps
+/// the one bar on the group's selected window and rebuilds it as tabs come and go, so this runs
+/// again on each window update and does nothing once the bar is in place. Returns whether the
+/// window shows a tab bar.
+#[allow(unsafe_code)]
+fn place_tab_bar(window: &NSWindow, tint: Option<&NSColor>) -> bool {
+    if window.tabbedWindows().is_none_or(|tabs| tabs.count() < 2) {
+        return false;
+    }
+    let Some(content) = window.contentView() else { return true };
+    // SAFETY: the content view's superview is the window's live frame view, read on the main thread.
+    let Some(frame) = (unsafe { content.superview() }) else { return true };
+    let (Some(titlebar), Some(bar), Some(zoom)) = (
+        first_named(&frame, "NSTitlebarView"),
+        first_named(&frame, "NSTabBar"),
+        window.standardWindowButton(objc2_app_kit::NSWindowButton::ZoomButton),
+    ) else {
+        return true;
+    };
+    // SAFETY: as above, the bar is a live view of this window.
+    let placed = unsafe { bar.superview() }.is_some_and(|parent| std::ptr::eq(Retained::as_ptr(&parent), Retained::as_ptr(&titlebar)));
+    if !placed {
+        for accessory in window.titlebarAccessoryViewControllers().iter() {
+            if bar.isDescendantOf(&accessory.view()) {
+                accessory.setHidden(true);
+            }
+        }
+        bar.removeFromSuperview();
+        titlebar.addSubview(&bar);
+        let lights = zoom.convertRect_toView(zoom.bounds(), Some(&titlebar));
+        let x = lights.origin.x + lights.size.width + 10.0;
+        let height = bar.frame().size.height;
+        bar.setTranslatesAutoresizingMaskIntoConstraints(true);
+        bar.setFrame(objc2_foundation::NSRect::new(
+            objc2_foundation::NSPoint::new(x, lights.origin.y + (lights.size.height - height) / 2.0),
+            objc2_foundation::NSSize::new((titlebar.bounds().size.width - x - 6.0).max(0.0), height),
+        ));
+        bar.setAutoresizingMask(NSAutoresizingMaskOptions::ViewWidthSizable | NSAutoresizingMaskOptions::ViewMinYMargin);
+    }
+    let Some(tint) = tint else { return true };
+    let mut track = Vec::new();
+    views_named(&bar, "NSSubduedGlassEffectView", &mut track);
+    for glass in track {
+        if let Some(fill) = glass.subviews().firstObject() {
+            fill.setHidden(true);
+        }
+    }
+    let mut tabs = Vec::new();
+    views_named(&bar, "NSGlassEffectView", &mut tabs);
+    for glass in tabs {
+        // SAFETY: `NSGlassEffectView` (macOS 26+) answers `setTintColor:`, which copies the colour;
+        // the views were found by that class name on the main thread.
+        let _: () = unsafe { objc2::msg_send![&*glass, setTintColor: tint] };
+    }
+    true
+}
+
+/// Keeps `window`'s native tab bar in its titlebar row, its selected tab tinted `tint` (sRGB
+/// components), from now until the window closes, telling `shown` whenever the bar appears or
+/// goes; calling again replaces the tint and the handler.
+#[allow(unsafe_code)]
+pub(crate) fn tabs_in_titlebar(
+    window: &winit::window::Window,
+    tint: Option<[f32; 4]>,
+    shown: Rc<dyn Fn(bool)>,
+) -> bool {
+    let Some(_mtm) = MainThreadMarker::new() else { return false };
+    let Some(ns) = super::ns_window(window) else { return false };
+    if ns.is_panel() {
+        return false;
+    }
+    let tint = tint.map(|[r, g, b, a]| {
+        NSColor::colorWithSRGBRed_green_blue_alpha(f64::from(r), f64::from(g), f64::from(b), f64::from(a))
+    });
+    let center = NSNotificationCenter::defaultCenter();
+    INLINE_TABS.with(|slot| {
+        let mut windows = slot.borrow_mut();
+        windows.retain(|entry| {
+            let alive = entry.window.load().is_some_and(|w| !std::ptr::eq(Retained::as_ptr(&w), Retained::as_ptr(&ns)));
+            if !alive {
+                // SAFETY: the token came from this centre's `addObserverForName:…`.
+                unsafe { center.removeObserver(entry.observer.as_ref()) };
+            }
+            alive
+        });
+        let weak = Weak::from_retained(&ns);
+        let was = Rc::new(std::cell::Cell::new(place_tab_bar(&ns, tint.as_deref())));
+        shown(was.get());
+        let block = block2::RcBlock::new(move |_: std::ptr::NonNull<NSNotification>| {
+            drop(std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                if let Some(window) = weak.load() {
+                    let now = place_tab_bar(&window, tint.as_deref());
+                    if was.replace(now) != now {
+                        shown(now);
+                    }
+                }
+            })));
+        });
+        let object: &AnyObject = &ns;
+        // SAFETY: AppKit exports immutable, process-lifetime notification names and posts window
+        // updates synchronously on the main thread; the token is removed when the window is
+        // gone or the tint replaced.
+        let observer = unsafe {
+            center.addObserverForName_object_queue_usingBlock(Some(NSWindowDidUpdateNotification), Some(object), None, &block)
+        };
+        windows.push(InlineTabs { window: Weak::from_retained(&ns), observer });
     });
     true
 }

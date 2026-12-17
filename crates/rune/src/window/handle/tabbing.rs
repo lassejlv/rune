@@ -178,4 +178,65 @@ impl WindowHandle {
             false
         }
     }
+
+    /// Keeps this window's native macOS tab bar in its titlebar row, beside the traffic lights,
+    /// instead of AppKit's separate row below it, until the window closes. With `tint`, the
+    /// bar's track is left clear over the window's background and the selected tab's glass is
+    /// tinted toward it (AppKit's own glass otherwise). Calling again replaces the tint. AppKit
+    /// keeps one bar on the group's selected window and rebuilds it as tabs come and go; Rune puts
+    /// it back on each window update. `shown` hears whether the window shows a tab bar, at once
+    /// and whenever that changes (a second tab, the last but one closing), so the window can
+    /// give its titlebar row to the tabs. Use with a full-size content view and a transparent
+    /// titlebar, the window drawing its own titlebar background.
+    ///
+    /// Returns `true` when set on a live, non-panel macOS window; returns `false` before native
+    /// creation, after closing, off the UI thread, and on non-macOS, headless, or web runs.
+    #[cfg_attr(not(target_os = "macos"), allow(unused_variables))]
+    pub fn tabs_in_titlebar(&self, tint: Option<crate::Color>, shown: impl Fn(bool) + 'static) -> bool {
+        #[cfg(target_os = "macos")]
+        {
+            let Ok(window) = self.window() else { return false };
+            let srgb = tint.map(|c| {
+                [crate::color::srgb_encode(c.r), crate::color::srgb_encode(c.g), crate::color::srgb_encode(c.b), c.a]
+            });
+            crate::platform::macos::tabbing::tabs_in_titlebar(&window, srgb, std::rc::Rc::new(shown))
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            false
+        }
+    }
+
+    /// Selects tab `index` (from 0) of this window's native macOS tab group, or the last tab for
+    /// `None` or an index past the end, giving it the keyboard while the app is active
+    /// (`NSWindowTabGroup.selectedWindow`). Returns `false` outside a tab group and as
+    /// [`Self::select_next_tab`] does.
+    #[cfg_attr(not(target_os = "macos"), allow(unused_variables))]
+    pub fn select_tab_at(&self, index: Option<usize>) -> bool {
+        #[cfg(target_os = "macos")]
+        {
+            let Ok(window) = self.window() else { return false };
+            crate::platform::macos::tabbing::select_tab_at(&window, index)
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            false
+        }
+    }
+
+    /// Moves this window's tab `by` places along its native macOS tab group, clamped to the
+    /// ends, keeping it selected (`-[NSWindowTabGroup insertWindow:atIndex:]`). Returns `false`
+    /// when it doesn't move and as [`Self::select_next_tab`] does.
+    #[cfg_attr(not(target_os = "macos"), allow(unused_variables))]
+    pub fn move_tab(&self, by: isize) -> bool {
+        #[cfg(target_os = "macos")]
+        {
+            let Ok(window) = self.window() else { return false };
+            crate::platform::macos::tabbing::move_tab(&window, by)
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            false
+        }
+    }
 }
