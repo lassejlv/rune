@@ -150,6 +150,28 @@ fn about_item_validates_and_dispatches_headlessly() {
 }
 
 #[test]
+fn a_replacing_item_validates_and_dispatches_headlessly() {
+    let copy = || MenuItem::new("Copy", |s: &mut Vec<u32>, _| s.push(3)).id("copy").menu("Edit").replaces("copy:");
+    let app = app().menu_item(copy());
+    let _guard = MenuGuard::attach(&app.shared, true);
+    assert!(app.handle().take_menu_errors().is_empty());
+    assert_eq!(app.shared.menus.core.state.lock().unwrap().descriptions[0].meta.replaces.as_deref(), Some("copy:"));
+    fire(&app.shared, "copy").unwrap();
+    let mut state = Vec::new();
+    drain(&app, &mut state);
+    assert_eq!(state, [3]);
+    for bad in [
+        vec![copy().dock()],
+        vec![MenuItem::about("About", |_: &mut Vec<u32>, _| {}).replaces("terminate:")],
+        vec![copy().replaces(" ")],
+        vec![MenuItem::submenu("More", [item("inner").replaces("paste:")]).menu("Edit")],
+    ] {
+        assert!(matches!(app.handle().set_menu(bad), Err(MenuError::Invalid(_))));
+    }
+    assert_eq!(app.shared.menus.core.state.lock().unwrap().descriptions.len(), 1);
+}
+
+#[test]
 fn with_action_captures_per_item_data_clones_and_supports_non_send_state() {
     struct LocalState {
         _not_send: std::rc::Rc<()>,

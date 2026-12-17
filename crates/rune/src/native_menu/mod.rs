@@ -78,6 +78,9 @@ struct ItemMeta {
     checked: bool,
     alternate: bool,
     replaces_about: bool,
+    /// The AppKit action of the native item this one stands in for (`MenuItem::replaces`).
+    #[cfg_attr(not(any(test, target_os = "macos")), allow(dead_code))]
+    replaces: Option<String>,
 }
 
 impl ItemMeta {
@@ -95,6 +98,7 @@ impl ItemMeta {
             checked: false,
             alternate: false,
             replaces_about: false,
+            replaces: None,
         }
     }
 }
@@ -297,6 +301,14 @@ impl<S> MenuItem<S> {
     /// Close Window. Give it the same key with that modifier more. Elsewhere it is an item like
     /// any other.
     pub fn alternate(mut self) -> Self { self.meta.alternate = true; self }
+    /// macOS: stand in for the native item in this item's menu that sends the AppKit
+    /// `action` (the standard Edit menu's `"copy:"`, `"paste:"`, `"selectAll:"`, the app menu's
+    /// `"terminate:"`), so an app whose own action and shortcut do that job shows one item, not
+    /// two. The native item hides while this one is in the menu bar (and its key equivalent with
+    /// it), and comes back when this one leaves. This item goes right after it unless
+    /// [`Self::after`] places it; a menu without such an item takes this one as usual.
+    /// Elsewhere it is an item like any other.
+    pub fn replaces(mut self, action: impl Into<String>) -> Self { self.meta.replaces = Some(action.into()); self }
 
     /// Splits the tree into a non-generic `Description` and pre-order leaf actions matching
     /// [`walk_leaves`].
@@ -481,6 +493,9 @@ fn validate_entries<'a>(
             if d.meta.replaces_about {
                 return Err(MenuError::Invalid("about item must be in the app menu".into()));
             }
+            if d.meta.replaces.is_some() {
+                return Err(MenuError::Invalid("submenu item cannot replace a native item".into()));
+            }
         } else {
             if matches!(&d.meta.location, Location::Named(title) if title.trim().is_empty()) {
                 return Err(MenuError::Invalid("empty menu title".into()));
@@ -491,6 +506,11 @@ fn validate_entries<'a>(
                 if d.meta.alternate { return Err(MenuError::Invalid("about item cannot be an alternate".into())); }
                 if *has_about { return Err(MenuError::Invalid("duplicate about item".into())); }
                 *has_about = true;
+            }
+            if let Some(action) = &d.meta.replaces {
+                if d.meta.location == Location::Dock { return Err(MenuError::Invalid("dock item cannot replace a native item".into())); }
+                if d.meta.replaces_about { return Err(MenuError::Invalid("about item already replaces About".into())); }
+                if action.trim().is_empty() { return Err(MenuError::Invalid("empty replaced action".into())); }
             }
         }
         match &d.kind {

@@ -155,11 +155,12 @@ fn resolve_yields(items: &[YieldItem<'_>]) -> Vec<String> {
 }
 
 /// Where a new top-level menu named `name` goes among the menus named `tops` (index 0 the app
-/// menu), in the Mac order: the app menu, File, Edit, the app's other menus, Window, Help. It
-/// goes before the first menu that comes later in that order, else last. Names are the ones
-/// items place themselves with, whatever language the menus' titles are in.
+/// menu), in the Mac order: the app menu, File (Shell in a terminal, as Terminal's), Edit, the
+/// app's other menus, Window, Help. It goes before the first menu that comes later in that
+/// order, else last. Names are the ones items place themselves with, whatever language the
+/// menus' titles are in.
 pub(crate) fn top_index(name: &str, tops: &[String]) -> usize {
-    fn rank(name: &str) -> u8 { match name { "File" => 1, "Edit" => 2, "Window" => 4, "Help" => 5, _ => 3 } }
+    fn rank(name: &str) -> u8 { match name { "File" | "Shell" => 1, "Edit" => 2, "Window" => 4, "Help" => 5, _ => 3 } }
     (1..tops.len()).find(|&i| rank(&tops[i]) > rank(name)).unwrap_or(tops.len())
 }
 
@@ -260,6 +261,7 @@ mod tests {
         let tops = |t: &[&str]| t.iter().map(|s| s.to_string()).collect::<Vec<_>>();
         let standard = tops(&["App", "Edit", "Window"]);
         assert_eq!(top_index("File", &standard), 1, "File before Edit");
+        assert_eq!(top_index("Shell", &standard), 1, "a terminal's Shell takes File's place");
         assert_eq!(top_index("View", &standard), 2, "the app's menus between Edit and Window");
         assert_eq!(top_index("Help", &standard), 3, "Help last");
         assert_eq!(top_index("Tools", &tops(&["App", "File", "Edit", "View", "Window", "Help"])), 4, "after the app's other menus");

@@ -142,15 +142,18 @@ pub(super) struct Native {
     tops: Vec<(Retained<NSMenu>, Retained<NSMenuItem>)>,
     targets: Vec<Retained<MenuTarget>>,
     repeats: Option<super::repeat_macos::Monitor>,
+    /// Native items hidden while an item that `replaces` them is in the menu bar.
+    hidden: Vec<Retained<NSMenuItem>>,
 }
 impl Native {
     pub(super) fn new() -> Result<Self, MenuError> {
         let mtm = MainThreadMarker::new().ok_or_else(|| MenuError::Backend("menus require the main thread".into()))?;
         if OWNED.with(|owned| owned.replace(true)) { return Err(MenuError::InUse); }
-        Ok(Self { mtm, entries: Vec::new(), tops: Vec::new(), targets: Vec::new(), repeats: None })
+        Ok(Self { mtm, entries: Vec::new(), tops: Vec::new(), targets: Vec::new(), repeats: None, hidden: Vec::new() })
     }
     fn clear(&mut self) {
         self.repeats = None;
+        for item in self.hidden.drain(..) { item.setHidden(false); }
         for (menu, item) in self.entries.drain(..) {
             // SAFETY: AppKit's target is non-retaining. Clear targets recursively through any
             // nested submenus before releasing our targets, even if a currently tracking menu
@@ -214,7 +217,7 @@ impl Native {
                 if d.meta.replaces_about {
                     menu.insertItem_atIndex(&item, 0);
                     custom_about = true;
-                } else if insert_after_anchor(&menu, d.meta.after.as_deref(), &item, &placed, &mut chained) {
+                } else if insert_after_anchor(&menu, d.meta.after.as_deref().or(d.meta.replaces.as_deref()), &item, &placed, &mut chained) {
                     // Inserted after its anchor; the helper kept the chain in order.
                 } else if *location == Location::App {
                     // App items follow the app menu's About item (custom or standard), where
@@ -233,6 +236,10 @@ impl Native {
                     last_app_item = Some(item.clone());
                 } else {
                     menu.addItem(&item);
+                }
+                if let Some(native) = d.meta.replaces.as_deref().and_then(|action| native_item(&menu, action)) {
+                    native.setHidden(true);
+                    self.hidden.push(native);
                 }
                 if !matches!(d.kind, EntryKind::Separator) { placed.push((&d.meta.id, item.clone())); }
                 if *location != Location::Dock { collect_repeats(&item, &mut repeated); }
@@ -360,6 +367,14 @@ fn insert_after_anchor<'a>(
     chained.retain(|(c, _)| *c != anchor);
     chained.push((anchor, item.clone()));
     true
+}
+
+/// The item in `menu` that sends `action` to the first responder (no target): a standard
+/// item, the app menu's own, or AppKit's, never one of an app's items.
+fn native_item(menu: &NSMenu, action: &str) -> Option<Retained<NSMenuItem>> {
+    (0..menu.numberOfItems()).filter_map(|i| menu.itemAtIndex(i)).find(|item| {
+        item.target().is_none() && item.action().is_some_and(|a| a.name().to_str() == Ok(action))
+    })
 }
 
 /// Where `MenuItem::after`'s `anchor` is in `menu`: the last item already placed after it, else
