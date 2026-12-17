@@ -13,6 +13,7 @@ struct FakeWindow {
     added_tabs: RefCell<Vec<&'static str>>,
     merge_calls: Cell<usize>,
     toggle_bar_calls: Cell<usize>,
+    selected: RefCell<Vec<&'static str>>,
 }
 
 impl FakeWindow {
@@ -28,6 +29,7 @@ impl FakeWindow {
             added_tabs: RefCell::new(Vec::new()),
             merge_calls: Cell::new(0),
             toggle_bar_calls: Cell::new(0),
+            selected: RefCell::new(Vec::new()),
         }
     }
 
@@ -66,6 +68,12 @@ impl TabbingTarget for FakeWindow {
     }
     fn toggle_tab_bar(&self) {
         self.toggle_bar_calls.set(self.toggle_bar_calls.get() + 1);
+    }
+    fn select_next_tab(&self) {
+        self.selected.borrow_mut().push("next");
+    }
+    fn select_previous_tab(&self) {
+        self.selected.borrow_mut().push("previous");
     }
 }
 
@@ -169,5 +177,23 @@ fn merge_all_windows_and_toggle_tab_bar_guard_ineligible_windows() {
         assert!(!toggle_tab_bar_on(&rejected));
         assert_eq!(rejected.merge_calls.get(), 0);
         assert_eq!(rejected.toggle_bar_calls.get(), 0);
+    }
+}
+
+#[test]
+fn select_tab_steps_either_way_and_guards_ineligible_windows() {
+    let ordinary = FakeWindow::ordinary("doc");
+    assert!(select_tab_on(&ordinary, true));
+    assert!(select_tab_on(&ordinary, false));
+    assert_eq!(ordinary.selected.borrow().as_slice(), &["next", "previous"]);
+
+    for rejected in [
+        FakeWindow::panel("panel"),
+        FakeWindow::borderless("hud"),
+        FakeWindow::ordinary("utility").with_mode(NSWindowTabbingMode::Disallowed),
+    ] {
+        assert!(!select_tab_on(&rejected, true));
+        assert!(!select_tab_on(&rejected, false));
+        assert!(rejected.selected.borrow().is_empty());
     }
 }

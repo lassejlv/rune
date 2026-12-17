@@ -1,8 +1,15 @@
-//! AppKit native window tabbing (`NSWindow.tabbingIdentifier`, `NSWindow.tabbingMode`, and
-//! `NSWindowTabGroup` actions: `addTabbedWindow:ordered:`, `mergeAllWindows:`, `toggleTabBar:`).
+//! AppKit native window tabbing (`NSWindow.tabbingIdentifier`, `NSWindow.tabbingMode`,
+//! `NSWindowTabGroup` actions: `addTabbedWindow:ordered:`, `mergeAllWindows:`, `toggleTabBar:`,
+//! `selectNextTab:`, `selectPreviousTab:`, and the tab bar's new-tab button, `newWindowForTab:`).
+
+use std::cell::RefCell;
+use std::ffi::{c_char, c_void};
+use std::rc::Rc;
 
 use objc2::MainThreadMarker;
-use objc2::rc::Retained;
+use objc2::rc::{Retained, Weak};
+use objc2::runtime::{AnyClass, AnyObject, Bool, Sel};
+use objc2::sel;
 use objc2_app_kit::{NSWindow, NSWindowOrderingMode, NSWindowStyleMask, NSWindowTabbingMode};
 use objc2_foundation::NSString;
 
@@ -45,6 +52,8 @@ pub(super) trait TabbingTarget {
     fn add_tabbed_window_above(&self, other: &Self);
     fn merge_all_windows(&self);
     fn toggle_tab_bar(&self);
+    fn select_next_tab(&self);
+    fn select_previous_tab(&self);
 }
 
 impl TabbingTarget for NSWindow {
@@ -82,6 +91,14 @@ impl TabbingTarget for NSWindow {
 
     fn toggle_tab_bar(&self) {
         self.toggleTabBar(None);
+    }
+
+    fn select_next_tab(&self) {
+        self.selectNextTab(None);
+    }
+
+    fn select_previous_tab(&self) {
+        self.selectPreviousTab(None);
     }
 }
 
@@ -151,6 +168,18 @@ pub(super) fn toggle_tab_bar_on(target: &impl TabbingTarget) -> bool {
     true
 }
 
+pub(super) fn select_tab_on(target: &impl TabbingTarget, next: bool) -> bool {
+    if !eligibility(target).allows_action() {
+        return false;
+    }
+    if next {
+        target.select_next_tab();
+    } else {
+        target.select_previous_tab();
+    }
+    true
+}
+
 /// Applies configured `tabbingIdentifier` and `tabbingMode` to an ordinary macOS `NSWindow`.
 /// Adopted `NSPanel`s are ignored.
 pub(crate) fn apply_options(window: &NSWindow, options: &crate::MacWindowOptions) {
@@ -197,4 +226,68 @@ pub(crate) fn toggle_tab_bar(window: &winit::window::Window) -> bool {
     let Some(_mtm) = MainThreadMarker::new() else { return false };
     let Some(ns) = super::ns_window(window) else { return false };
     toggle_tab_bar_on(&*ns)
+}
+
+/// Selects the next (or with `next` false, the previous) tab of `window`'s native tab group,
+/// wrapping around (`-[NSWindow selectNextTab:]`, `-[NSWindow selectPreviousTab:]`).
+pub(crate) fn select_tab(window: &winit::window::Window, next: bool) -> bool {
+    let Some(_mtm) = MainThreadMarker::new() else { return false };
+    let Some(ns) = super::ns_window(window) else { return false };
+    select_tab_on(&*ns, next)
+}
+
+type NewTab = Rc<dyn Fn()>;
+
+thread_local! {
+    /// Each window's new-tab handler, for as long as the window lives.
+    static NEW_TAB: RefCell<Vec<(Weak<NSWindow>, NewTab)>> = const { RefCell::new(Vec::new()) };
+}
+
+#[allow(unsafe_code)]
+unsafe extern "C" {
+    fn class_addMethod(class: *const AnyClass, selector: Sel, implementation: *const c_void, types: *const c_char) -> Bool;
+}
+
+/// `-newWindowForTab:`, which the tab bar's new-tab button sends: runs the window's handler.
+/// A panic or a thread already tearing down does nothing.
+extern "C" fn new_window_for_tab(window: *mut AnyObject, _: Sel, _: *mut AnyObject) {
+    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let handler = NEW_TAB
+            .try_with(|slot| {
+                slot.try_borrow().ok().and_then(|handlers| {
+                    handlers
+                        .iter()
+                        .find(|(w, _)| w.load().is_some_and(|w| std::ptr::eq(Retained::as_ptr(&w).cast(), window)))
+                        .map(|(_, f)| f.clone())
+                })
+            })
+            .ok()
+            .flatten();
+        if let Some(handler) = handler {
+            handler();
+        }
+    }));
+}
+
+/// Runs `handler` when the new-tab button in `window`'s native tab bar is pressed. AppKit shows
+/// the button for windows of the class that answers `newWindowForTab:`, which this adds to it.
+#[allow(unsafe_code)]
+pub(crate) fn on_new_tab(window: &winit::window::Window, handler: NewTab) -> bool {
+    let Some(_mtm) = MainThreadMarker::new() else { return false };
+    let Some(ns) = super::ns_window(window) else { return false };
+    if ns.is_panel() {
+        return false;
+    }
+    let class = AnyObject::class(&ns);
+    // SAFETY: on the main thread, adding a `v@:@` method to the window's class; a class that
+    // already has it keeps it.
+    unsafe {
+        class_addMethod(class, sel!(newWindowForTab:), new_window_for_tab as *const c_void, c"v@:@".as_ptr());
+    }
+    NEW_TAB.with(|slot| {
+        let mut handlers = slot.borrow_mut();
+        handlers.retain(|(w, _)| w.load().is_some_and(|w| !std::ptr::eq(Retained::as_ptr(&w), Retained::as_ptr(&ns))));
+        handlers.push((Weak::from_retained(&ns), handler));
+    });
+    true
 }

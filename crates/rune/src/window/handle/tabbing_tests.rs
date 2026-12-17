@@ -11,6 +11,9 @@ fn window_handle_tabbing_is_noop_when_unbound_or_closed() {
     assert!(!a.add_tabbed_window(&a));
     assert!(!a.merge_all_windows());
     assert!(!a.toggle_tab_bar());
+    assert!(!a.select_next_tab());
+    assert!(!a.select_previous_tab());
+    assert!(!a.on_new_tab(|| {}));
 
     a.mark_closed(None);
     b.mark_closed(None);
@@ -19,6 +22,8 @@ fn window_handle_tabbing_is_noop_when_unbound_or_closed() {
     assert!(!a.add_tabbed_window(&b));
     assert!(!a.merge_all_windows());
     assert!(!a.toggle_tab_bar());
+    assert!(!a.select_next_tab());
+    assert!(!a.on_new_tab(|| {}));
 }
 
 #[test]

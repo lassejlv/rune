@@ -105,4 +105,62 @@ impl WindowHandle {
             false
         }
     }
+
+    /// Selects the next tab of this window's native macOS tab group, wrapping around
+    /// (`-[NSWindow selectNextTab:]`, `Window -> Show Next Tab`).
+    ///
+    /// Returns `true` when invoked on a live, titled, non-panel macOS window whose `tabbingMode`
+    /// is not [`MacTabbingMode::Disallowed`](crate::MacTabbingMode::Disallowed); returns `false`
+    /// otherwise and on non-macOS, headless, or web runs. Call on the UI thread.
+    pub fn select_next_tab(&self) -> bool {
+        self.select_tab(true)
+    }
+
+    /// Selects the previous tab of this window's native macOS tab group, wrapping around
+    /// (`-[NSWindow selectPreviousTab:]`, `Window -> Show Previous Tab`). Returns as
+    /// [`Self::select_next_tab`] does.
+    pub fn select_previous_tab(&self) -> bool {
+        self.select_tab(false)
+    }
+
+    #[cfg_attr(not(target_os = "macos"), allow(unused_variables))]
+    fn select_tab(&self, next: bool) -> bool {
+        #[cfg(target_os = "macos")]
+        {
+            let Ok(window) = self.window() else { return false };
+            crate::platform::macos::tabbing::select_tab(&window, next)
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            false
+        }
+    }
+
+    /// Runs `handler` on the UI thread when the new-tab button (`+`) in this window's native
+    /// macOS tab bar is pressed (`-newWindowForTab:`); AppKit shows the button once a handler is
+    /// set. The handler lives as long as the window; setting another replaces it. Typically it
+    /// opens a window and adds it with [`Self::add_tabbed_window`].
+    ///
+    /// Returns `true` when set on a live, non-panel macOS window; returns `false` before native
+    /// creation, after closing, off the UI thread, and on non-macOS, headless, or web runs.
+    ///
+    /// ```no_run
+    /// use rune::WindowHandle;
+    ///
+    /// fn plus_opens_a_tab(window: &WindowHandle) -> bool {
+    ///     window.on_new_tab(|| println!("open a tab"))
+    /// }
+    /// ```
+    #[cfg_attr(not(target_os = "macos"), allow(unused_variables))]
+    pub fn on_new_tab(&self, handler: impl Fn() + 'static) -> bool {
+        #[cfg(target_os = "macos")]
+        {
+            let Ok(window) = self.window() else { return false };
+            crate::platform::macos::tabbing::on_new_tab(&window, std::rc::Rc::new(handler))
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            false
+        }
+    }
 }
