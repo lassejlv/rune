@@ -113,18 +113,33 @@ impl WindowHandle {
     /// is not [`MacTabbingMode::Disallowed`](crate::MacTabbingMode::Disallowed); returns `false`
     /// otherwise and on non-macOS, headless, or web runs. Call on the UI thread.
     pub fn select_next_tab(&self) -> bool {
-        self.select_tab(true)
+        self.step_tab(true)
     }
 
     /// Selects the previous tab of this window's native macOS tab group, wrapping around
     /// (`-[NSWindow selectPreviousTab:]`, `Window -> Show Previous Tab`). Returns as
     /// [`Self::select_next_tab`] does.
     pub fn select_previous_tab(&self) -> bool {
-        self.select_tab(false)
+        self.step_tab(false)
+    }
+
+    /// Makes this window the selected tab of its native macOS tab group without activating the
+    /// app or taking the keyboard (`NSWindowTabGroup.selectedWindow`), as clicking its tab in a
+    /// background window would. Returns as [`Self::select_next_tab`] does.
+    pub fn select_tab(&self) -> bool {
+        #[cfg(target_os = "macos")]
+        {
+            let Ok(window) = self.window() else { return false };
+            crate::platform::macos::tabbing::select_in_group(&window)
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            false
+        }
     }
 
     #[cfg_attr(not(target_os = "macos"), allow(unused_variables))]
-    fn select_tab(&self, next: bool) -> bool {
+    fn step_tab(&self, next: bool) -> bool {
         #[cfg(target_os = "macos")]
         {
             let Ok(window) = self.window() else { return false };

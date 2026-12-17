@@ -75,6 +75,9 @@ impl TabbingTarget for FakeWindow {
     fn select_previous_tab(&self) {
         self.selected.borrow_mut().push("previous");
     }
+    fn select_in_group(&self) {
+        self.selected.borrow_mut().push("self");
+    }
 }
 
 #[test]
@@ -185,7 +188,8 @@ fn select_tab_steps_either_way_and_guards_ineligible_windows() {
     let ordinary = FakeWindow::ordinary("doc");
     assert!(select_tab_on(&ordinary, true));
     assert!(select_tab_on(&ordinary, false));
-    assert_eq!(ordinary.selected.borrow().as_slice(), &["next", "previous"]);
+    assert!(select_in_group_on(&ordinary));
+    assert_eq!(ordinary.selected.borrow().as_slice(), &["next", "previous", "self"]);
 
     for rejected in [
         FakeWindow::panel("panel"),
@@ -194,6 +198,7 @@ fn select_tab_steps_either_way_and_guards_ineligible_windows() {
     ] {
         assert!(!select_tab_on(&rejected, true));
         assert!(!select_tab_on(&rejected, false));
+        assert!(!select_in_group_on(&rejected));
         assert!(rejected.selected.borrow().is_empty());
     }
 }

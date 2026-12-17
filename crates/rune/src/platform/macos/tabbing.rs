@@ -54,6 +54,7 @@ pub(super) trait TabbingTarget {
     fn toggle_tab_bar(&self);
     fn select_next_tab(&self);
     fn select_previous_tab(&self);
+    fn select_in_group(&self);
 }
 
 impl TabbingTarget for NSWindow {
@@ -99,6 +100,12 @@ impl TabbingTarget for NSWindow {
 
     fn select_previous_tab(&self) {
         self.selectPreviousTab(None);
+    }
+
+    fn select_in_group(&self) {
+        if let Some(group) = self.tabGroup() {
+            group.setSelectedWindow(Some(self));
+        }
     }
 }
 
@@ -168,6 +175,14 @@ pub(super) fn toggle_tab_bar_on(target: &impl TabbingTarget) -> bool {
     true
 }
 
+pub(super) fn select_in_group_on(target: &impl TabbingTarget) -> bool {
+    if !eligibility(target).allows_action() {
+        return false;
+    }
+    target.select_in_group();
+    true
+}
+
 pub(super) fn select_tab_on(target: &impl TabbingTarget, next: bool) -> bool {
     if !eligibility(target).allows_action() {
         return false;
@@ -234,6 +249,14 @@ pub(crate) fn select_tab(window: &winit::window::Window, next: bool) -> bool {
     let Some(_mtm) = MainThreadMarker::new() else { return false };
     let Some(ns) = super::ns_window(window) else { return false };
     select_tab_on(&*ns, next)
+}
+
+/// Makes `window` the selected tab of its native tab group without activating the app or
+/// making it key (`NSWindowTabGroup.selectedWindow`).
+pub(crate) fn select_in_group(window: &winit::window::Window) -> bool {
+    let Some(_mtm) = MainThreadMarker::new() else { return false };
+    let Some(ns) = super::ns_window(window) else { return false };
+    select_in_group_on(&*ns)
 }
 
 type NewTab = Rc<dyn Fn()>;
